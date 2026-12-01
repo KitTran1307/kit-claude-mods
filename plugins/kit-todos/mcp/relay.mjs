@@ -3,7 +3,7 @@
 //
 // Claude Code starts one copy of this server per session. A proposal waits here until the kit-todos band, polling
 // relay_suggestions every second, takes it, checks it and answers it; that answer is what Claude reads. Nothing is
-// written to disk: proposals live in this process's memory only, as before.
+// written to disk: proposals live in this process's memory only.
 //
 // Plain Node (18+), no dependencies: newline-delimited JSON-RPC 2.0 over stdio.
 

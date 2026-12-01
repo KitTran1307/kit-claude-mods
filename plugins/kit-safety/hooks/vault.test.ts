@@ -2363,7 +2363,6 @@ describe('hostile repository config and a hostile folder', () => {
 
 describe('pruneAll: the retention sweep for every project', () => {
   const ROOT2 = '/work/other-app'
-  const ROOT3 = '/work/third-app'
   const T0 = Date.UTC(2026, 10, 24, 9, 30, 15)
   const CFG14: VaultCfg = { maxBytes: 100 * MB, keepCount: 20, keepDays: 14 }
 

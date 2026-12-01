@@ -504,9 +504,6 @@ export function cardRows(s: Summary, cols: number, files: number, t: Strings): n
   return rows
 }
 
-/** Longest a file row may be in the card: path, then the counts. Both go on one row; a longer row is cut. */
-export const FILE_ROW_PAD = 14
-
 /** Rows of the timeline for the given steps (with a "more steps" row when hidden > 0). */
 export function timelineRows(s: Summary, cols: number, steps: Step[], hidden: number, t: Strings): number {
   const width = Math.max(1, cols - 2)

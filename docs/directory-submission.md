@@ -117,13 +117,11 @@ Missing, for the owner to capture:
 ## Pre-submission checklist
 
 - [x] `displayName` is present in every `plugins/*/.claude-plugin/plugin.json`.
-- [ ] Versions match across `plugin.json`, the marketplace file and CHANGELOG (this release: kit-cloud 2.8.0, usage-bar
-  2.1.0, kit-todos 1.7.0, kit-graphite 1.3.0).
+- [ ] Versions match across `plugin.json`, the marketplace file and CHANGELOG.
 - [ ] `claude plugin validate .` and `claude plugin validate plugins/<name>` pass for all four: ___ of ___.
 - [ ] `claude plugin test plugins/<name>` passes for all four: ___ tests.
 - [ ] `node --test scripts/*.test.mjs` and the usage-bar helper tests pass: ___ tests.
-- [ ] `node scripts/contrast.mjs` exits 0. At last recording (docs/contrast.md) usage-bar has 14 failing pairs; fix
-  the colors or accept them knowingly before submitting.
+- [ ] `node scripts/contrast.mjs` exits 0 (every pair passes, see docs/contrast.md).
 - [ ] CI is green on all three operating systems.
 - [ ] Missing screenshots above are captured and linked from the READMEs.
 - [ ] README, PRIVACY.md and this text agree on what is read, written and sent.

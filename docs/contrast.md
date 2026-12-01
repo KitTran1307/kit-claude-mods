@@ -1,8 +1,8 @@
 # Contrast check: current values
 
 `node scripts/contrast.mjs` reads the colors from the plugin sources and checks WCAG 2.x contrast. Main text needs
-7:1, secondary text 4.5:1 (the rules are at the top of the script). It runs in CI. Recorded on 2026-11-25 against the
-plugin versions in this branch: **189 of 189 pairs pass**.
+7:1, secondary text 4.5:1 (the rules are at the top of the script). It runs in CI. Every pair passes (the script prints the
+current count); the values below were recorded on 2026-11-25.
 
 kit-graphite: every pair passes, light and dark. Lowest: pro label on pro fill 4.51:1 (dark) and 4.55:1 (light),
 danger label on danger fill 4.71:1 and 4.75:1; all other pairs are 5.2:1 or more.

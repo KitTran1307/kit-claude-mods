@@ -15,7 +15,6 @@ type Node = { kind: 'file'; text: string; mtimeMs: number } | { kind: 'dir' } | 
 
 const ROOT = '/work/acme-shop'
 const HOME = '/home/dev'
-const SHA = 'a'.repeat(40)
 
 class Tree {
   nodes = new Map<string, Node>()

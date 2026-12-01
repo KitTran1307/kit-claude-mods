@@ -44,6 +44,7 @@ export type Strings = {
   tableHead: (n: number, where: string) => string
   legend: string
   everyAccount: string
+  thisSession: string
   listFooter: string
   // Commands
   commandDescription: string
@@ -173,6 +174,7 @@ const en: Strings = {
   tableHead: (n, where) => `Cloud sessions, last 24 hours${where}: ${n}`,
   legend: '? asking · ◌ silent 30m+ · ✕ CI failed · ● working · ◐ PR open · ✓ merged',
   everyAccount: 'every account and repo',
+  thisSession: 'this session',
   listFooter: '/cloud all: every account and repo. /cloud help: all commands.',
   commandDescription: 'Cloud sessions of this account and repo (/cloud help for more)',
   usage: [
@@ -304,6 +306,7 @@ const vi: Strings = {
   tableHead: (n, where) => `Cloud session trong 24 giờ qua${where}: ${n}`,
   legend: '? đang hỏi · ◌ im lặng 30 phút+ · ✕ CI lỗi · ● đang làm · ◐ có PR · ✓ đã gộp',
   everyAccount: 'mọi tài khoản và repo',
+  thisSession: 'phiên này',
   listFooter: '/cloud all: mọi tài khoản và repo. /cloud help: tất cả lệnh.',
   commandDescription: 'Cloud session của tài khoản và repo này (/cloud help để xem thêm)',
   usage: [

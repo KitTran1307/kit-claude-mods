@@ -1,5 +1,17 @@
 # Changelog
 
+## kit-cloud 2.9.0, kit-cloud-pilot 1.11.0, kit-graphite 1.3.1, kit-pet 1.0.1, kit-safety 1.0.1, kit-todos 1.7.1, kit-turn 1.0.2, quota-coach 1.0.1
+
+- **kit-cloud 2.9.0: the band shows only the cloud sessions this Claude session started.** Before, it showed every
+  session of your account in the repository, so a window that had started nothing could show "1 working" for a session
+  another window was following. The new default `scope` is `session` (it also counts a session handed over to this one
+  when the one that started it closed). The old views stay: `account+repo`, `repo` or `all`, and `/cloud all`.
+- **kit-cloud-pilot 1.11.0** (the marketplace now installs it, was 1.10.1): you hear when a blocked PR is ready again
+  (`conflict-resolved`, `ci-fixed`), and a second branch a cloud session pushes reaches the session that started it.
+  Full notes: the [kit-cloud-pilot releases](https://github.com/KitTran1307/kit-cloud-pilot/releases).
+- kit-graphite 1.3.1, kit-pet 1.0.1, kit-safety 1.0.1, kit-todos 1.7.1, kit-turn 1.0.2, quota-coach 1.0.1: code
+  comments corrected and unused code removed. Nothing changes in how they work.
+
 ## kit-cloud 2.8.1
 
 - **Sessions in the Claude desktop app now hear when their cloud sessions finish.** The desktop app runs Claude Code

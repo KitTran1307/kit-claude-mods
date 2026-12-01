@@ -268,7 +268,7 @@ function numberOf(n: unknown): string {
 }
 
 /**
- * A `too-big` view of a call that was saved with the small limits of a quiet cleanup (flow.ts `quietLimits`) also names the number
+ * A `too-big` view of a call that was saved with the small limits of a quiet cleanup (flow.ts `limitsOf`) also names the number
  * of files that tripped; the contract (types/index.d.ts) has no field for it, so it travels as an optional extra.
  */
 export type TooBigView = Extract<SnapshotView, { state: 'too-big' }> & { limitFiles?: number }

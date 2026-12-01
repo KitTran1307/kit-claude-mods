@@ -18,7 +18,7 @@ import { maskText } from './mask'
 import { baseName, dirName, isAbsolute, isFilesystemRoot, isInside, isSafeRelative, isWindowsPath, joinPath, normalizePath, relativeTo } from './paths'
 import { isEnvLike } from './risk'
 import {
-  buildManifest, DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, evictionOrder, FILES_DIR, gitRestoreCommands, gitSafetyRef, isProjectKey, isSnapshotId,
+  buildManifest, DEFAULT_MAX_BYTES, DEFAULT_MAX_FILES, evictionOrder, gitRestoreCommands, gitSafetyRef, isProjectKey, isSnapshotId,
   looseRefName, MANIFEST_FILE, newSnapshotId, nextNumber, parseManifest, planPrune, planTotalPrune, projectKey, relUnder, safeCommandText,
   serializeManifest, snapshotDir, storedPath, totalLimit,
 } from './snapshot'

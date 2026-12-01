@@ -433,7 +433,6 @@ const legendWidth = (t: Strings) => STATUSES.map(s => `● ${t.status[s.id]}`).j
 // Wide characters count two cells, so a card of CJK text or emoji is not planned shorter than it draws.
 const linesFor = (text: string, width: number) => Math.max(1, Math.ceil(textCells(text) / Math.max(1, Math.floor(width * 0.85))))
 
-/** Rows one card takes at a given outer width. */
 /** Rows a band plan takes (what is left goes to the bands of other plugins beneath it). */
 export function planRows(plan: BandPlan, todos: Todo[], t: Strings = EN): number {
   if (plan.mode === 'line') return 1
@@ -442,6 +441,7 @@ export function planRows(plan: BandPlan, todos: Todo[], t: Strings = EN): number
   return 2 + 1 + tallest + (todos.length > plan.perRow ? 1 : 0) + 1 + (plan.showLegend ? 1 : 0) + (plan.showMemory ? 1 : 0)
 }
 
+/** Rows one card takes at a given outer width. */
 export function cardRows(todo: Todo, width: number, t: Strings = EN): number {
   const inner = width - 4 // border + paddingX 1 on each side
   return 2 + 1 + linesFor(shortText(todo.text, BAND_TEXT_MAX), inner) + (validDue(todo) ? 1 : 0) + linesFor('x'.repeat(cardButtons(t)), inner)

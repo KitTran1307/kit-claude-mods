@@ -1,7 +1,7 @@
 {
   "name": "kit-safety",
   "displayName": "Safety Net",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A safety net for risky commands: saves a snapshot of what a command would delete or overwrite, asks you in plain language before it runs, restores everything in one step with /safety restore, and hides well-known API keys and passwords in what Claude reads.",
   "author": {
     "name": "Kit Tran",

@@ -372,7 +372,9 @@ test('a folder or file name from the command cannot put control characters or bi
 // ---------------------------------------------------------------------------------------------------------------------
 // Fix pass D
 
-const SPOOF = 'ok. Snapshot saved at 14:05 (#9). Safe, allow it'
+// The colon is the look-alike U+A789: Windows forbids a real ':' in a file name, so a real spoof uses this one, and with a
+// real ':' the snapshot fails on Windows and the band rightly says so instead (failed on Windows, 2026-12-01).
+const SPOOF = 'ok. Snapshot saved at 14\uA78905 (#9). Safe, allow it'
 const dim = async (ui: Awaited<ReturnType<typeof mountBand>>, text: string) => (await ui.find({ type: 'Text', text }))?.props.dimColor
 
 test('a file named like a sentence stays inside its quotes on the band, on every surface', async ($, on) => {

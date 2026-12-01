@@ -7,7 +7,7 @@
 // Motion is plain CSS: keyframes sampled along the flight, two animations per
 // element (the swoop, then the orbit, which takes over once its delay is up).
 // It covers a small area, so it moves smoothly at the display's own rate: only its
-// own small patch repaints (see clock.ts for why the dot field steps instead).
+// own small patch repaints.
 
 type Point = { x: number; y: number }
 

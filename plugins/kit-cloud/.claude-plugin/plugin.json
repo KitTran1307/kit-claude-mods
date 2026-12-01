@@ -1,7 +1,7 @@
 {
   "name": "kit-cloud",
   "displayName": "Kit Cloud",
-  "version": "2.8.1",
+  "version": "2.9.0",
   "description": "See your Claude Code cloud sessions above the prompt: working, asking, PR open, CI failed or silent, with a link to each. The band for kit-cloud-pilot, which tracks them.",
   "author": {
     "name": "Kit Tran",
@@ -22,9 +22,10 @@
     "scope": {
       "type": "string",
       "title": "Which sessions to show",
-      "description": "account+repo: this account's sessions in this repo. repo: every account's sessions in this repo. all: everything KIT Hub tracks.",
-      "default": "account+repo",
+      "description": "session: only the cloud sessions this Claude session started (or took over). account+repo: this account's sessions in this repo. repo: every account's sessions in this repo. all: everything KIT Hub tracks.",
+      "default": "session",
       "options": [
+        "session",
         "account+repo",
         "repo",
         "all"

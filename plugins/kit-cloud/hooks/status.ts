@@ -25,6 +25,9 @@ export type HubRow = {
   discovered?: boolean
   /** The local session that gets this track's events. */
   ownerSessionId?: string
+  /** 'branch' or 'repo'; a repo row with discover is a repository watch. */
+  kind?: string
+  discover?: boolean
 }
 
 const STATE_MAP: Record<string, CloudState> = {
@@ -87,10 +90,6 @@ export function staleNote(polledMs: number | undefined, nowMs: number, hasLive: 
   return age > HUB_STALE_MS ? t.pilotStopped(Math.round(age / 60_000)) : ''
 }
 
-/**
- * A note when this session owns live tracks but nothing of it waits for their events (its `cloud-pilot wait` ended or
- * was killed, e.g. for low memory). `waiting` undefined: a hub too old to say, so no note. Events stay queued for it.
- */
 /** The hub's queue file of a session (hub.mjs queueFile): its id with anything but letters, digits, . and - as _. */
 export function queueFileName(sessionId: string): string {
   return `${sessionId.replace(/[^\w.-]/g, '_')}.json`
@@ -141,6 +140,10 @@ export function asideNote(accounts: unknown, account: string | undefined, t: Str
   return entry && typeof entry === 'object' ? t.accountAside(account) : ''
 }
 
+/**
+ * A note when this session owns live tracks but nothing of it waits for their events (its `cloud-pilot wait` ended or
+ * was killed, e.g. for low memory). `waiting` undefined: a hub too old to say, so no note. Events stay queued for it.
+ */
 export function waiterNote(rows: HubRow[], sessionId: string, waiting: string[] | undefined, queued: Record<string, number> | undefined, t: Strings = EN): string {
   if (!sessionId || !Array.isArray(waiting) || waiting.includes(sessionId)) return ''
   // Branches the watch found on its own were never started from this session, so nothing here is meant to wait for them.
@@ -295,9 +298,6 @@ export const MARK: Record<CloudState, { mark: string; color: string; word: strin
   untracked: { mark: '○', color: 'inactive', word: EN.word.untracked },
 }
 
-/** The word for a state in the chosen language (MARK.word is the English one). */
-export const stateWord = (state: CloudState, t: Strings = EN): string => t.word[state]
-
 /** Cut to a width by characters, with an ellipsis; pads to the width. */
 export function fit(s: string, w: number): string {
   // Control characters (ESC, OSC...) from GitHub text never reach the screen.
@@ -331,8 +331,8 @@ export function table(rows: CloudRow[], nowEpoch: number, where = '', t: Strings
 }
 
 /** slug: the repo's GitHub owner/name when known; it identifies the repo across clones and worktrees. */
-export type Scope = { account: string; repoRoot: string; repo: string; slug?: string }
-export type ScopeMode = 'account+repo' | 'repo' | 'all'
+export type Scope = { account: string; repoRoot: string; repo: string; slug?: string; sessionId?: string }
+export type ScopeMode = 'session' | 'account+repo' | 'repo' | 'all'
 
 /** Same rule as the hub: ~/.claude -> "default", ~/.claude-work -> "work". */
 export function accountName(configDir: string): string {
@@ -345,8 +345,12 @@ function norm(p: string): string {
 }
 
 /** Whether a hub row belongs in this session's view. */
-export function inScope(row: { account?: string; repoRoot?: string; repo?: string; discovered?: boolean }, scope: Scope, mode: ScopeMode = 'account+repo'): boolean {
+export function inScope(row: { account?: string; repoRoot?: string; repo?: string; discovered?: boolean; ownerSessionId?: string; kind?: string; discover?: boolean }, scope: Scope, mode: ScopeMode = 'account+repo'): boolean {
   if (mode === 'all') return true
+  // session: only the cloud sessions this Claude session started or took over. A branch a repository watch found by
+  // itself, and the watch's own row, belong to no one here: a session that uses no cloud shows nothing (owner
+  // 2026-12-01, a band showed "1 working" in a session that had started none).
+  if (mode === 'session') return Boolean(scope.sessionId) && row.ownerSessionId === scope.sessionId && !row.discovered && !(row.kind === 'repo' && row.discover)
   // A session found by watching has no known account: it shows for every account in its repo.
   if (mode === 'account+repo' && !row.discovered && (row.account ?? '') !== scope.account) return false
   if (scope.slug && (row.repo ?? '').includes('/')) return (row.repo ?? '').toLowerCase() === scope.slug.toLowerCase()

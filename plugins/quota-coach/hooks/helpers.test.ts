@@ -18,7 +18,6 @@ import type { TurnStat } from '../types'
 
 const near = (a: number | undefined, b: number, eps = 1e-9): boolean => a !== undefined && Math.abs(a - b) <= eps
 const MIN = 60_000
-const HOUR = 3_600_000
 const DAY = 86_400_000
 
 const usage = (over: Partial<Usage> = {}): Usage => ({

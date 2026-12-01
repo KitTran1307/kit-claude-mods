@@ -5,7 +5,7 @@ import { settingsFrom } from '../hooks/register'
 import { MIN_CLAUDE, MIN_PILOT } from '../hooks/register'
 import { STRINGS, changeText, languageFromSetting, languageOption } from '../hooks/i18n'
 import {
-  HUB_STALE_MS, accountName, agoText, asideNote, bandPlan, changes, checkLine, cleanText, flagValue, olderThan, parseQuestions, pilotLacks, prNumber, rowIdAt, headerFit, rowLayout, wrappedRows, fit, fromHub, ghSlug, githubNote, groupOf, grouped, headline, inScope, markOf, queueFileName, queueHasEvents, shortTitle, parseCommand, safeUrl, snapshot, staleNote, stateWord, summary, table, waiterNote, wakeBatch,
+  HUB_STALE_MS, accountName, agoText, asideNote, bandPlan, changes, checkLine, cleanText, flagValue, olderThan, parseQuestions, pilotLacks, prNumber, rowIdAt, headerFit, rowLayout, wrappedRows, fit, fromHub, ghSlug, githubNote, groupOf, grouped, headline, inScope, markOf, queueFileName, queueHasEvents, shortTitle, parseCommand, safeUrl, snapshot, staleNote, summary, table, waiterNote, wakeBatch,
 } from '../hooks/status'
 import type { HubRow } from '../hooks/status'
 
@@ -123,6 +123,14 @@ test('scope: account+repo, repo, all; account names; GitHub remotes', async () =
   expect(ghSlug('https://github.com/octo/my.repo')).toBe('octo/my.repo')
   expect(ghSlug('ssh://git@github.com/octo/demo.git/')).toBe('octo/demo')
   expect(ghSlug('https://gitlab.com/octo/demo.git')).toBe('')
+  // session (the default): only what this Claude session started or took over; watch-found rows and the watch itself never
+  const me = { ...scope, sessionId: 'S1' }
+  expect(inScope(row({ ownerSessionId: 'S1' }), me, 'session')).toBe(true)
+  expect(inScope(row({ ownerSessionId: 'S2' }), me, 'session')).toBe(false)
+  expect(inScope(row({ ownerSessionId: 'S1', discovered: true }), me, 'session')).toBe(false)
+  expect(inScope(row({ ownerSessionId: 'S1', kind: 'repo', discover: true }), me, 'session')).toBe(false)
+  expect(inScope(row({ ownerSessionId: 'S1', account: 'home', repo: 'octo/other' }), me, 'session')).toBe(true)
+  expect(inScope(row({ ownerSessionId: '' }), { ...scope, sessionId: '' }, 'session')).toBe(false)
 })
 
 test('commands parse strictly', async () => {
@@ -135,7 +143,7 @@ test('commands parse strictly', async () => {
   expect(parseCommand('untrack a1b2c3d4e5')).toEqual({ verb: 'untrack', id: 'a1b2c3d4e5' })
   expect(parseCommand('watch').verb).toBe('watch')
   expect(parseCommand('frobnicate')).toEqual({ verb: 'help', error: 'Unknown: /cloud frobnicate' })
-  expect(settingsFrom({ scope: 'bogus', autoWatch: 'yes' } as never)).toEqual({ scope: 'account+repo', autoWatch: true, showBand: true, notifications: true, notifyInSession: true, wakeSession: true, deleteMergedBranches: false, language: 'auto' })
+  expect(settingsFrom({ scope: 'bogus', autoWatch: 'yes' } as never)).toEqual({ scope: 'session', autoWatch: true, showBand: true, notifications: true, notifyInSession: true, wakeSession: true, deleteMergedBranches: false, language: 'auto' })
 })
 
 test('summary, table, stale notes and widths', async () => {
@@ -195,7 +203,7 @@ test('groups: asking, silent and a failed CI need you; working runs; a PR waits 
   expect(shortTitle('claude/type-pages', 'demo-site')).toBe('claude/type-pages')
 })
 
-test('the open band lists the groups most urgent first, under their names', async ($, on) => {
+test('the open band lists the groups most urgent first, under their names', { options: { scope: 'account+repo' } }, async ($, on) => {
   engine(on, {
     state: () => JSON.stringify({
       hub: { polledMs: NOW_MS - 60_000 },
@@ -236,7 +244,7 @@ test('githubNote: gh\'s error said plainly, with what to do', () => {
   expect(githubNote('spawn gh ENOENT', STRINGS.vi)).toContain('GitHub CLI')
 })
 
-test('a failing GitHub poll shows on the band and in /cloud, in plain words', async ($, on) => {
+test('a failing GitHub poll shows on the band and in /cloud, in plain words', { options: { scope: 'account+repo' } }, async ($, on) => {
   engine(on, {
     state: () => JSON.stringify({
       hub: { polledMs: NOW_MS - 60_000 }, rows: [row()],
@@ -251,7 +259,7 @@ test('a failing GitHub poll shows on the band and in /cloud, in plain words', as
   await ui.unmount()
 })
 
-test('the band shows this account and repo only, and a click expands it', async ($, on) => {
+test('the band shows this account and repo only, and a click expands it', { options: { scope: 'account+repo' } }, async ($, on) => {
   engine(on, {
     state: () => JSON.stringify({
       hub: { polledMs: NOW_MS - 60_000 },
@@ -285,6 +293,36 @@ test('the band shows this account and repo only, and a click expands it', async 
   }
 })
 
+test('by default the band shows only the cloud sessions this session started: none started, nothing working', async ($, on) => {
+  engine(on, {
+    state: () => JSON.stringify({
+      hub: { polledMs: NOW_MS - 60_000 },
+      rows: [
+        row({ ownerSessionId: 'sess-1' }),
+        row({ id: 'b0000000b', ownerSessionId: 'sess-2', url: 'https://claude.ai/code/session_B' }),
+        row({ id: 'd0000000d', ownerSessionId: 'sess-1', discovered: true, url: 'https://claude.ai/code/session_D' }),
+        row({ id: 'r0000000r', ownerSessionId: 'sess-1', kind: 'repo', discover: true, url: '' }),
+      ],
+    }),
+  })
+  await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  const out = JSON.stringify(await $.command.run({ command: 'cloud' } as never))
+  expect(out).toContain('session_A')
+  expect(out).toContain('this session')
+  for (const other of ['session_B', 'session_D', 'r0000000r']) expect(out).not.toContain(other)
+  const ui = await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'terminal', props: BAND })
+  expect((await ui.find({ type: 'Text', text: /1 working/ }))?.text).toContain('1 working')
+  await ui.unmount()
+})
+
+test('by default a session that started no cloud session shows no working session', async ($, on) => {
+  engine(on, { state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows: [row({ ownerSessionId: 'sess-2' }), row({ id: 'd0000000d', ownerSessionId: 'sess-1', discovered: true })] }) })
+  await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'terminal', props: BAND })
+  expect(await ui.find({ type: 'Text', text: /working/ })).toBeUndefined()
+  await ui.unmount()
+})
+
 test('session start watches the repo through the hub, as this session', async ($, on) => {
   const seen = engine(on)
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -312,7 +350,7 @@ test('autoWatch off never starts the hub; deleteMergedBranches and notifications
   expect(seen.env[i]).toEqual({ CLAUDE_CODE_SESSION_ID: 'sess-1', CLOUD_PILOT_DIR: '/home/x/.claude/cloud-pilot', CLOUD_PILOT_NOTIFY: '0', CLOUD_PILOT_DELETE_MERGED: '1' })
 })
 
-test('no node, no origin, a broken hub file: each says what to do and nothing throws', async ($, on) => {
+test('no node, no origin, a broken hub file: each says what to do and nothing throws', { options: { scope: 'account+repo' } }, async ($, on) => {
   let text = '{"rows": [ {"id"'
   engine(on, { nodeMissing: true, origin: '', state: () => text })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -541,7 +579,7 @@ test('wakeSession: an SDK host that draws the session on a surface (an IDE, a ph
   expect(seen.prompts).toHaveLength(1)
 })
 
-test('an account set aside by cloud-pilot (its sessions cannot push) shows on the band and in /cloud, for this account only', async ($, on) => {
+test('an account set aside by cloud-pilot (its sessions cannot push) shows on the band and in /cloud, for this account only', { options: { scope: 'account+repo' } }, async ($, on) => {
   let accounts: Record<string, unknown> = { work: { sinceMs: NOW_MS - 600_000, reason: 'no-push' } }
   engine(on, { state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows: [row()], accounts }) })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -612,7 +650,7 @@ test('notification text carries the title and repo, in both languages', () => {
   expect(changeText(STRINGS.vi, 'pr', r)).toBe('có PR: Fix the HUD (demo)')
 })
 
-test('a live session announces a change once with a toast and a notification, and not on its first look', async ($, on) => {
+test('a live session announces a change once with a toast and a notification, and not on its first look', { options: { scope: 'account+repo' } }, async ($, on) => {
   let rows: HubRow[] = [row()]
   const seen = engine(on, { state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows }) })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -630,7 +668,7 @@ test('a live session announces a change once with a toast and a notification, an
   expect(seen.notes.map(n => n.text)).toEqual(['asking you a question: Fix the HUD (demo)', 'finished: Fix the HUD (demo)'])
 })
 
-test('notifyInSession off keeps the band and says nothing', { options: { notifyInSession: false } }, async ($, on) => {
+test('notifyInSession off keeps the band and says nothing', { options: { notifyInSession: false, scope: 'account+repo' } }, async ($, on) => {
   let rows: HubRow[] = [row()]
   const seen = engine(on, { state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows }) })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -651,8 +689,6 @@ test('both languages have the same keys and the Vietnamese one reads naturally',
   expect(Object.keys(STRINGS.vi).sort()).toEqual(Object.keys(STRINGS.en).sort())
   const rows = [cr({ state: 'question' }), cr({ id: 'b', state: 'working' }), cr({ id: 'c', state: 'pr', detail: 'CI failed' }), cr({ id: 'd', state: 'silent' }), cr({ id: 'e', state: 'done' })]
   expect(summary(rows, STRINGS.vi).map(p => p.text)).toEqual(['1 đang hỏi bạn', '1 đang làm', '1 có PR (1 CI lỗi)', '1 im lặng', '1 đã xong'])
-  expect(stateWord('working', STRINGS.vi)).toBe('đang làm')
-  expect(stateWord('working')).toBe('working')
   expect(parseCommand('frobnicate', STRINGS.vi)).toEqual({ verb: 'help', error: 'Không hiểu lệnh: /cloud frobnicate' })
   const t = table([cr()], NOW_MS / 1000, 'work · demo', STRINGS.vi)
   expect(t).toContain('Đang làm · 1')
@@ -663,7 +699,7 @@ test('both languages have the same keys and the Vietnamese one reads naturally',
   expect(STRINGS.vi.usage).toContain('claude/*')
 })
 
-test('language auto follows the Claude Code language setting: Vietnamese band, command replies and errors', { options: { language: 'auto' } }, async ($, on) => {
+test('language auto follows the Claude Code language setting: Vietnamese band, command replies and errors', { options: { language: 'auto', scope: 'account+repo' } }, async ($, on) => {
   engine(on, { language: 'Vietnamese', state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows: [row(), row({ id: 'q0000000q', state: 'question', url: 'https://claude.ai/code/session_Q' })] }) })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
   const list = JSON.stringify(await $.command.run({ command: 'cloud' } as never))
@@ -719,7 +755,7 @@ test('bandPlan: every session while it fits, then the finished folded, then "n m
   expect(markOf(r('x', 'silent')).mark).toBe('◌')
 })
 
-test('the open band is a tree under its header: ⎿ before the first group, ├ └ before each session, a link each', async ($, on) => {
+test('the open band is a tree under its header: ⎿ before the first group, ├ └ before each session, a link each', { options: { scope: 'account+repo' } }, async ($, on) => {
   engine(on, {
     state: () => JSON.stringify({
       hub: { polledMs: NOW_MS - 60_000 },
@@ -793,7 +829,7 @@ test('layout: a session line and the header never pass the band\'s width, from 4
   expect(wrappedRows('', 75)).toBe(1)
 })
 
-test('a long note gets its own wrapped line under the header, folded and open; the age shows on a wide band', async ($, on) => {
+test('a long note gets its own wrapped line under the header, folded and open; the age shows on a wide band', { options: { scope: 'account+repo' } }, async ($, on) => {
   engine(on, {
     state: () => JSON.stringify({
       hub: { polledMs: NOW_MS - 60_000 },
@@ -862,7 +898,7 @@ test('pilotLacks, prNumber, olderThan', () => {
   expect(olderThan('', '1.7.0')).toBe(false)
 })
 
-test('nudge by row number and by id: argv has the id and the text as one element; sent and not sent are plain', async ($, on) => {
+test('nudge by row number and by id: argv has the id and the text as one element; sent and not sent are plain', { options: { scope: 'account+repo' } }, async ($, on) => {
   let reply = '{"sent":true,"session_url":"https://claude.ai/code/session_Z","reason":""}'
   const seen = engine(on, { state: () => PR_ROWS, hubOut: a => (a.includes('nudge') ? reply : '{"ok":true}') })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
@@ -1005,7 +1041,7 @@ test('doctor: every check passes on a healthy machine, one line each, no secrets
   expect(find(out, 'Claude Code')).toContain('2.1.331')
   expect(find(out, 'hub')).toContain('hub running')
   expect(find(out, 'lock files')).toContain('PASS')
-  expect(find(out, 'band')).toBe('PASS band - band on, scope account+repo')
+  expect(find(out, 'band')).toBe('PASS band - band on, scope session')
   expect(find(out, 'nudge')).toMatch(/^WARN nudge - .*older than 1\.7\.0.* Fix: run \/plugin update kit-cloud-pilot/)
 })
 
@@ -1087,7 +1123,7 @@ test('doctor: hidden band and notifications off are WARN lines naming the settin
 
 // ---- review fixes ----
 
-test('nudge success names the session: title, id and link; by number it uses the plain list', async ($, on) => {
+test('nudge success names the session: title, id and link; by number it uses the plain list', { options: { scope: 'account+repo' } }, async ($, on) => {
   const seen = engine(on, { state: () => PR_ROWS, hubOut: a => (a.includes('nudge') ? '{"sent":true,"session_url":"https://claude.ai/code/session_Z"}' : '{"ok":true}') })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
   const out = await run($, 'nudge 1')

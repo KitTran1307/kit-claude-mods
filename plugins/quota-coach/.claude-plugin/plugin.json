@@ -1,7 +1,7 @@
 {
   "name": "quota-coach",
   "displayName": "Quota Coach",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "See what is using your plan's limits and what to do about it: one-line tips, a \"why did that cost so much\" card, a pre-send estimate and a daily report.",
   "author": {
     "name": "KitTran1307"

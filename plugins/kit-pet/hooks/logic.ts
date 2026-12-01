@@ -180,7 +180,6 @@ export function emptySave(): Save {
 }
 
 const isRecord = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x)
-const isAchievement = (x: unknown): x is AchievementId => typeof x === 'string' && (ACHIEVEMENT_ORDER as readonly string[]).includes(x)
 const count = (x: unknown): number => wholeTurns(x)
 
 /** Accepts anything and always returns a valid Save: a damaged file must never break the pet. */

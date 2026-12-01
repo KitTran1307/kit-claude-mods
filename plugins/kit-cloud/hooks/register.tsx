@@ -34,7 +34,7 @@ type Settings = {
 
 export function settingsFrom(options: PluginOptions | undefined): Settings {
   const o = options ?? {}
-  const scope = o.scope === 'repo' || o.scope === 'all' ? o.scope : 'account+repo'
+  const scope = o.scope === 'repo' || o.scope === 'all' || o.scope === 'account+repo' ? o.scope : 'session'
   const flag = (v: unknown, dflt: boolean) => (typeof v === 'boolean' ? v : dflt)
   return {
     scope,
@@ -78,8 +78,6 @@ async function hubDir($: EngineInterface): Promise<string> {
   const home = clean(await $.env.get('USERPROFILE')) || clean(await $.env.get('HOME'))
   return `${trimSlash(home)}/.claude/cloud-pilot`
 }
-
-export const INSTALL_PILOT = STRINGS.en.installPilot
 
 /** The cloud-pilot CLI, from the install.json the kit-cloud-pilot plugin writes when it loads; '' when not installed. */
 async function pilotCli($: EngineInterface): Promise<string> {
@@ -170,7 +168,8 @@ async function readHub($: EngineInterface): Promise<HubFile> {
 async function refresh($: EngineInterface, timer = false): Promise<void> {
   try {
     const file = await readHub($)
-    const mine = scope ? file.rows.filter(r => inScope(r, scope!, settings.scope)) : file.rows
+    const sid = await $.session.id()
+    const mine = scope ? file.rows.filter(r => inScope(r, { ...scope!, sessionId: sid }, settings.scope)) : file.rows
     const nowMs = await $.clock.now()
     const list = mine.map(fromHub)
     // Before any further await: a timer refresh and a command's refresh must not both announce the same change.
@@ -178,7 +177,6 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     previous = snapshot(list)
     await update($, rows, () => list)
     await update($, stale, () => staleNote(file.polledMs, nowMs, mine.some(r => r.active), t))
-    const sid = await $.session.id()
     const note = waiterNote(file.rows, sid, file.waiting, file.queued, t)
     // With wakeSession this plugin is the waiter once cloud-pilot's take has answered: no wait needs to run. The note
     // asks for one when take is missing (an old cloud-pilot) or never answered.
@@ -507,7 +505,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         }
       }
       await refresh($)
-      const where = scope ? (settings.scope === 'repo' ? scope.repo : settings.scope === 'all' ? t.everyAccount : `${scope.account} · ${scope.repo}`) : ''
+      const where = scope ? (settings.scope === 'session' ? t.thisSession : settings.scope === 'repo' ? scope.repo : settings.scope === 'all' ? t.everyAccount : `${scope.account} · ${scope.repo}`) : ''
       const err = await read($, lastError)
       return table(await read($, rows), nowEpoch, where, t) + '\n' + t.listFooter
         + warn(await read($, stale)) + warn(await read($, noWaiter)) + warn(await read($, ghProblem)) + (err ? `\n(${t.stateUnreadable(err)})` : '')

@@ -138,8 +138,6 @@ export function estimateTurn(
 }
 
 // ---------- tips ----------
-export type TipKind = 'context' | 'agents' | 'cache' | 'model'
-
 export type Tip =
   | { kind: 'context'; pct: number; savePct: number }
   | { kind: 'agents'; count: number }

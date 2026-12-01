@@ -64,7 +64,7 @@ In the desktop app: **+** next to the prompt box → **Plugins** → **Add marke
 
 | Command | What it does |
 | --- | --- |
-| `/cloud` | Sessions of this account and repo (see `scope`) with links |
+| `/cloud` | The cloud sessions this Claude session started (see `scope`) with links |
 | `/cloud all` | Every session the hub tracks |
 | `/cloud track <url> [branch]` | Track a session |
 | `/cloud untrack <id>` | Stop tracking (ids are shown by `/cloud`) |
@@ -89,7 +89,7 @@ Set them in `/config` (the plugin's rows), or in `~/.claude/settings.json` under
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `scope` | `account+repo` | `account+repo`: this account's sessions in this repo · `repo`: every account's in this repo · `all` |
+| `scope` | `session` | `session`: only the cloud sessions this Claude session started or took over · `account+repo`: this account's sessions in this repo · `repo`: every account's in this repo · `all` |
 | `autoWatch` | `true` | Watch the current GitHub repo for new `claude/*` branches |
 | `showBand` | `true` | Draw the band (off keeps `/cloud`) |
 | `notifications` | `true` | System notification from the cloud-pilot hub when a session needs you and **no** Claude session is open for it (applies to tracks registered after you change it) |

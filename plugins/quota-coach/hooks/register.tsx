@@ -13,7 +13,7 @@ import {
   KEEP_TURNS, NO_CALIBRATION_VALUE, activeTips, addTurn, cacheInfo, credit, estimateTurn, livePct, pickTip, rearm, stampOf, totalTokens, weighted, whyOf,
 } from './calc'
 import { bar, fmtLow, fmtPoints, fmtTokens, wholeMinutes } from './calc'
-import type { Estimate, HighWater, Tip, TipFacts, Usage, Why } from './calc'
+import type { HighWater, Tip, TipFacts, Usage, Why } from './calc'
 import type { Line } from './report'
 import { readConfig } from './config'
 import type { Config } from './config'

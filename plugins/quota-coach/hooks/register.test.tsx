@@ -154,21 +154,21 @@ for (const surface of SURFACES) {
 test('below the threshold nothing is drawn: the site is handed on', async ($, on) => {
   world(on, { ctx: { tokens: 100_000, window: 200_000 } })
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toBe('engine')
 })
 
 test('the tips option off hides the tip', { options: { tips: false } }, async ($, on) => {
   world(on, FULL)
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toBe('engine')
 })
 
 test('the context level is an option', { options: { contextTipPercent: 90 } }, async ($, on) => {
   world(on, FULL)
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toBe('engine')
 })
 
@@ -184,7 +184,7 @@ test('three running subagents get a tip with no action button', async ($, on) =>
 test('two subagents are not many', async ($, on) => {
   world(on, { agents: 2 })
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toBe('engine')
 })
 
@@ -195,7 +195,7 @@ test('a cache that ran out before a big context gets a tip, once the minute tick
   const before = await band($)
   expect(before.text).toBe('engine')
   await x.clock.advance(6 * MIN)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toContain('The prompt cache is cold (idle 6 min)')
   expect(text).toContain('~90k tokens')
 })
@@ -373,7 +373,7 @@ test('after three turns the estimate shows while typing: a hand-computed range',
   await start($)
   for (let i = 0; i < 4; i += 1) await turn($, x, 2)
   await typing($, 'add the tests')
-  const { ui, text } = await band($)
+  const { text } = await band($)
   // rate = 8 points / 54,000 weighted; next turn: 100,000 x 0.1 (warm read) + 500 x 5 = 12,500 -> 1.85 points.
   // uncertainty = 0.2 + 1/8 = 0.325 -> 1.25 to 2.45.
   expect(text).toContain('This turn ~2% of 5H (1-2%)')
@@ -388,7 +388,7 @@ for (const surface of SURFACES) {
     await start($)
     for (let i = 0; i < 4; i += 1) await turn($, x, 2)
     await typing($, 'x')
-    const { ui, text } = await band($, surface)
+    const { text } = await band($, surface)
     expect(text).toContain('This turn ~')
   })
 }
@@ -399,7 +399,7 @@ test('a cold cache adds its extra to the estimate', async ($, on) => {
   for (let i = 0; i < 4; i += 1) await turn($, x, 2)
   await x.clock.advance(6 * MIN)
   await typing($, 'x')
-  const { ui, text } = await band($)
+  const { text } = await band($)
   // Cold: 100,000 x 1.25 + 2,500 = 127,500 weighted -> 18.9 points; the extra over warm is 17.
   expect(text).toContain('cache cold +17%')
 })
@@ -457,16 +457,16 @@ test('usage that cannot be read leaves the band to the engine and logs to debug 
 
 // ---------- language ----------
 test('Vietnamese when asked', { options: { language: 'vi' } }, async ($, on) => {
-  const x = world(on, FULL)
+  world(on, FULL)
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toContain('Ngữ cảnh đã đầy 78%')
 })
 
 test('auto follows Claude Code\'s language setting', async ($, on) => {
   world(on, { ...FULL, settings: { language: 'Vietnamese' } })
   await start($)
-  const { ui, text } = await band($)
+  const { text } = await band($)
   expect(text).toContain('Ngữ cảnh đã đầy 78%')
 })
 

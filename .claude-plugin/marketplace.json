@@ -13,8 +13,8 @@
       "source": {
         "source": "github",
         "repo": "KitTran1307/kit-cloud-pilot",
-        "ref": "v1.9.1",
-        "sha": "8913c1e73583443aae4aac8f5174acbddbf94dc5"
+        "ref": "v1.11.0",
+        "sha": "a95ccd7c7bf152562e52be7efadfedcdb999efac"
       },
       "description": "Let Claude Code (CLI) run work in cloud sessions by itself: start them, track them on GitHub, wait for what they need and answer their questions with a signed reply.",
       "category": "productivity"

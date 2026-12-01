@@ -393,7 +393,6 @@ function relayedProposals(out: { content?: { type: string; text?: string }[]; is
   } catch { return [] }
 }
 
-/** The plugin's MCP server under the name `$.mcp.call` takes, or null while it cannot be reached (retried later). */
 /** Whether Node.js 18 or later runs on this machine, looked at once per load. */
 function hasNode($: EngineInterface, ctx: Ctx, fresh = false): Promise<boolean> {
   if (fresh) ctx.node = undefined
@@ -403,6 +402,7 @@ function hasNode($: EngineInterface, ctx: Ctx, fresh = false): Promise<boolean> 
   return ctx.node
 }
 
+/** The plugin's MCP server under the name `$.mcp.call` takes, or null while it cannot be reached (retried later). */
 async function relayServer($: EngineInterface, ctx: Ctx): Promise<string | null> {
   if (ctx.relay) return ctx.relay
   const now = await $.clock.now()
