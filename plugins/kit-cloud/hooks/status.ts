@@ -222,8 +222,8 @@ export function summary(rows: CloudRow[], t: Strings = EN): Array<{ text: string
 }
 
 /** The band's groups, most urgent first: what needs the person, what runs, what waits for review, what ended. */
-export type GroupKey = 'needs' | 'merge' | 'deploy' | 'running' | 'review' | 'finished'
-export const GROUP_ORDER: GroupKey[] = ['needs', 'merge', 'deploy', 'running', 'review', 'finished']
+export type GroupKey = 'needs' | 'answer' | 'merge' | 'deploy' | 'running' | 'review' | 'finished'
+export const GROUP_ORDER: GroupKey[] = ['needs', 'answer', 'merge', 'deploy', 'running', 'review', 'finished']
 
 /** An open PR the hub found ready and untouched: the cloud session ended without merging it, local Claude merges it. */
 export const readyToMerge = (r: CloudRow): boolean => r.state === 'pr' && r.ready === true && !/CI failed/i.test(r.detail)
@@ -233,7 +233,10 @@ export const readyToMerge = (r: CloudRow): boolean => r.state === 'pr' && r.read
  * a PR otherwise waits for review.
  */
 export function groupOf(r: CloudRow): GroupKey {
-  if (r.state === 'question' || r.state === 'silent' || (r.state === 'pr' && /CI failed/i.test(r.detail))) return 'needs'
+  // A cloud session's question goes to the local Claude session, which answers it or asks the person itself (owner
+  // 2026-12-02: "bên cloud cần hỏi thì phải chuyển cho bạn để bạn hỏi tôi"): never "needs you".
+  if (r.state === 'question') return 'answer'
+  if (r.state === 'silent' || (r.state === 'pr' && /CI failed/i.test(r.detail))) return 'needs'
   if (readyToMerge(r)) return 'merge'
   if (r.state === 'done' && r.deploy === 'pending') return 'deploy'
   if (r.state === 'working') return 'running'
@@ -275,6 +278,7 @@ export function headline(rows: CloudRow[], t: Strings = EN): HeadPart[] {
   }
   const parts: HeadPart[] = []
   if (count('needs')) parts.push({ text: t.needsYou(count('needs')), strong: true, group: 'needs' })
+  if (count('answer')) parts.push({ text: t.toAnswer(count('answer')), strong: true, group: 'answer', color: 'warning' })
   if (count('merge')) parts.push({ text: t.toMerge(count('merge')), strong: true, group: 'merge', color: 'warning' })
   if (count('deploy')) parts.push({ text: t.toDeploy(count('deploy')), strong: true, group: 'deploy', color: 'warning' })
   if (!parts.length) parts.push({ text: t.nothingNeedsYou, strong: false })
@@ -285,10 +289,10 @@ export function headline(rows: CloudRow[], t: Strings = EN): HeadPart[] {
 }
 
 /** Each group's color, its name and its rows alike: Claude's orange for what needs the person. */
-export const GROUP_COLOR: Record<GroupKey, string> = { needs: 'claude', merge: 'warning', deploy: 'warning', running: 'success', review: 'suggestion', finished: 'inactive' }
+export const GROUP_COLOR: Record<GroupKey, string> = { needs: 'claude', answer: 'warning', merge: 'warning', deploy: 'warning', running: 'success', review: 'suggestion', finished: 'inactive' }
 
 /** The mark before a group's count on the folded band: a dot for a live group, a tick for the finished. */
-export const groupDot = (k: GroupKey): string => (k === 'finished' ? '✓' : k === 'deploy' ? '↑' : '●')
+export const groupDot = (k: GroupKey): string => (k === 'finished' ? '✓' : k === 'deploy' ? '↑' : k === 'answer' ? '?' : '●')
 
 /** One line of the open band, under its header: a group's name, a session, the finished folded, or what did not fit. */
 export type BandLine =
@@ -661,7 +665,7 @@ export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: T
   const cloud: Step = r.state === 'working' || atWork ? { mark: '●', color: 'success', word: t.step.working }
     : ready ? ok
     : r.state === 'pr' ? { mark: '●', color: 'success' }
-    : r.state === 'question' ? { mark: '?', color: 'claude' }
+    : r.state === 'question' ? { mark: '?', color: 'warning' }
     : r.state === 'silent' ? { mark: '◌', color: 'claude' }
     : r.state === 'ended' && !hasPr ? { mark: '✕', color: 'inactive' }
     : r.state === 'untracked' && !hasPr ? { mark: '–', color: 'inactive' } : ok
@@ -672,8 +676,8 @@ export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: T
     : r.deploy === 'deployed' ? { mark: '✓', color: 'success', word: t.step.live }
     : r.deploy === 'none' ? { mark: '–', color: 'inactive', word: t.step.noDeploy }
     : r.deploy === 'pending' ? { mark: '◐', color: 'warning', word: t.step.waitDeploy } : { mark: '?', color: 'inactive' }
-  const turn: Turn = r.state === 'question' || r.state === 'silent' ? 'you'
-    : ready ? 'local'
+  const turn: Turn = r.state === 'silent' ? 'you'
+    : ready || r.state === 'question' ? 'local'
     : r.state === 'pr' ? 'cloud'
     : r.state === 'done' && r.deploy === 'pending' ? 'local' : ''
   return { steps: [cloud, pr, merge, live], turn, live: r.state === 'done' && (r.deploy === 'deployed' || r.deploy === 'none') }

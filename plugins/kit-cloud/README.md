@@ -7,8 +7,8 @@ The band (top line), here with usage-bar and kit-todos under it, in the Claude C
 
 ![The kit-cloud band above the prompt](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/terminal-bands.png)
 
-Click the band to open it: the sessions hang under it as a tree, grouped by what needs you (Needs you, Working,
-In review, Finished), each with its status, age and an **Open ↗** link. Or type `/cloud`:
+Click the band to open it: the sessions hang under it as a tree, grouped by what needs you (Needs you, Asking (local Claude
+answers), Working, In review, Finished), each with its status, age and an **Open ↗** link. Or type `/cloud`:
 
 ![/cloud lists the cloud sessions of this repo with their links](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/cloud-command.png)
 
@@ -93,7 +93,7 @@ Set them in `/config` (the plugin's rows), or in `~/.claude/settings.json` under
 | `autoWatch` | `true` | Watch the current GitHub repo for new `claude/*` branches |
 | `showBand` | `true` | Draw the band (off keeps `/cloud`) |
 | `notifications` | `true` | System notification from the cloud-pilot hub when a session needs you and **no** Claude session is open for it (applies to tracks registered after you change it) |
-| `notifyInSession` | `true` | While a Claude session **is** open, show a message and a notification when a cloud session starts asking you a question, opens a PR, fails CI, goes silent or finishes. Nothing is replayed when a session starts or reloads. |
+| `notifyInSession` | `true` | While a Claude session **is** open, show a message and a notification when a cloud session starts asking a question (local Claude answers it, and asks you only when it must), opens a PR, fails CI, goes silent or finishes. Nothing is replayed when a session starts or reloads. |
 | `wakeSession` | `true` | Hand Claude in this session the news of the cloud sessions it started (a question, a PR, a merge, a CI failure, silence, nothing pushed 20 minutes after the start) as a message from kit-cloud, once Claude is idle. Branches found by watching are not sent: they were not started here. Off: Claude hears only while it runs `cloud-pilot wait`. Needs kit-cloud-pilot 1.4.0 or later (older versions: nothing is sent). |
 | `language` | `auto` | `auto`: follow Claude Code's own `language` setting (Vietnamese when it is set to Vietnamese, English otherwise) · `en` · `vi`. Read when a session starts. |
 | `deployCheck` | empty | Optional: a command that tells whether a merged cloud session is deployed (a `.js`/`.mjs` file runs with node). It gets `--repo owner/name --pr <n> --repo-root <path>` and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy; any other exit means it cannot tell. Set, merged sessions not deployed yet get their own group (`↑ 1 not deployed`), you are told once when one stays undeployed for 15 minutes, and the band says `✓ All done · deployed` when everything is. A `merged` event whose check already says deployed (or nothing to deploy) is not handed to Claude: nothing is left to do. Empty: nothing is checked and the band says `✓ All finished` once every session ended. |

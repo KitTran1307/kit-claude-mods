@@ -162,7 +162,8 @@ test('summary, table, stale notes and widths', async () => {
   expect(t).toMatch(/ \?\n/)
   // Grouped most urgent first, a failed CI marked as failing.
   const g = table(rows, NOW_MS / 1000)
-  expect(g.indexOf('Needs you · 2')).toBeLessThan(g.indexOf('Working · 1'))
+  expect(g.indexOf('Needs you · 1')).toBeLessThan(g.indexOf('Asking, local Claude answers · 1'))
+  expect(g.indexOf('Asking, local Claude answers · 1')).toBeLessThan(g.indexOf('Working · 1'))
   expect(g).toMatch(/✕ Fix the HUD +PR #7 · CI failed/)
   // One account and repo: neither repeated on each session; several: named on its dim line.
   expect(g).not.toContain('work · demo')
@@ -185,20 +186,22 @@ test('summary, table, stale notes and widths', async () => {
   expect(fit('🚀🚀🚀🚀', 3)).toBe('🚀🚀…')
 })
 
-test('groups: asking, silent and a failed CI need you; working runs; a PR waits for review; the rest is finished', () => {
+test('groups: silent and a failed CI need you; a question is local Claude\'s to answer; working runs; a PR waits for review; the rest is finished', () => {
   const r = (state: string, detail = '') => fromHub(row({ id: state + detail, state, detail }))
-  expect(groupOf(r('question'))).toBe('needs')
+  // Owner 2026-12-02: a cloud question goes to the local session, which asks the person itself when it must.
+  expect(groupOf(r('question'))).toBe('answer')
   expect(groupOf(r('silent'))).toBe('needs')
   expect(groupOf(r('pr', 'PR #3 · CI failed'))).toBe('needs')
   expect(groupOf(r('working'))).toBe('running')
   expect(groupOf(r('pr', 'PR #4 · CI passed'))).toBe('review')
   for (const s of ['done', 'closed', 'gone', 'untracked']) expect(groupOf(r(s))).toBe('finished')
   const rows = [r('done'), r('pr', 'PR #4'), r('working'), r('question')]
-  expect(grouped(rows).map(g => g.key)).toEqual(['needs', 'running', 'review', 'finished'])
-  expect(headline(rows).map(p => p.text)).toEqual(['1 needs you', '1 working', '1 in review', '1 finished'])
+  expect(grouped(rows).map(g => g.key)).toEqual(['answer', 'running', 'review', 'finished'])
+  expect(headline(rows).map(p => p.text)).toEqual(['1 to answer', '1 working', '1 in review', '1 finished'])
   expect(headline(rows)[0]?.strong).toBe(true)
   expect(headline([r('working')]).map(p => p.text)).toEqual(['Nothing needs you', '1 working'])
-  expect(headline([r('question'), r('silent')], STRINGS.vi)[0]?.text).toBe('2 cần bạn')
+  expect(headline([r('question'), r('silent')], STRINGS.vi).map(p => p.text)).toEqual(['1 cần bạn', '1 chờ trả lời'])
+  expect(headline([r('question')], STRINGS.vi).map(p => p.text)).toEqual(['1 chờ trả lời'])
 
   expect(shortTitle('Notes: Sign-in page', 'notes')).toBe('Sign-in page')
   expect(shortTitle('Acme: Sign-in page', 'Acme_Group')).toBe('Sign-in page')
@@ -220,12 +223,12 @@ test('the open band lists the groups most urgent first, under their names', { op
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>engine</Text> })
   await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'desktop', props: BAND })
-  expect((await ui.find({ type: 'Text', text: /needs you/ }))?.text).toContain('1 needs you')
+  expect((await ui.find({ type: 'Text', text: /to answer/ }))?.text).toContain('1 to answer')
   await ui.press({ key: 'cloud-toggle' })
   const texts = (await ui.findAll({ type: 'Text' })).map(x => x.text)
   const at = (s: string) => texts.findIndex(x => x.includes(s))
-  expect(at('Needs you')).toBeGreaterThan(-1)
-  expect(at('Needs you')).toBeLessThan(at('Pick a font'))
+  expect(at('Asking, local Claude answers')).toBeGreaterThan(-1)
+  expect(at('Asking, local Claude answers')).toBeLessThan(at('Pick a font'))
   expect(at('Pick a font')).toBeLessThan(at('Working'))
   expect(at('Working')).toBeLessThan(at('Identity redesign'))
   expect(at('Identity redesign')).toBeLessThan(at('In review'))
@@ -644,9 +647,9 @@ test('changes: asking, ci-failed, pr, finished and silent, once each, and nothin
 
 test('notification text carries the title and repo, in both languages', () => {
   const r = cr({ title: 'Fix the HUD' })
-  expect(changeText(STRINGS.en, 'asking', r)).toBe('asking you a question: Fix the HUD (demo)')
+  expect(changeText(STRINGS.en, 'asking', r)).toBe('asking (local Claude answers): Fix the HUD (demo)')
   expect(changeText(STRINGS.en, 'ci-failed', r)).toBe('CI failed: Fix the HUD (demo)')
-  expect(changeText(STRINGS.vi, 'asking', r)).toBe('đang hỏi bạn: Fix the HUD (demo)')
+  expect(changeText(STRINGS.vi, 'asking', r)).toBe('đang hỏi (Claude local trả lời): Fix the HUD (demo)')
   expect(changeText(STRINGS.vi, 'ci-failed', r)).toBe('CI lỗi: Fix the HUD (demo)')
   expect(changeText(STRINGS.vi, 'finished', r)).toBe('đã xong: Fix the HUD (demo)')
   expect(changeText(STRINGS.vi, 'silent', r)).toBe('im lặng: Fix the HUD (demo)')
@@ -662,14 +665,14 @@ test('a live session announces a change once with a toast and a notification, an
   expect(seen.notes).toEqual([])
   rows = [row({ state: 'question', title: 'Fix the HUD' })]
   await $.command.run({ command: 'cloud' } as never)
-  expect(seen.toasts).toEqual(['☁ asking you a question: Fix the HUD (demo)'])
-  expect(seen.notes).toEqual([{ text: 'asking you a question: Fix the HUD (demo)', title: 'Cloud' }])
+  expect(seen.toasts).toEqual(['☁ asking (local Claude answers): Fix the HUD (demo)'])
+  expect(seen.notes).toEqual([{ text: 'asking (local Claude answers): Fix the HUD (demo)', title: 'Cloud' }])
   await $.command.run({ command: 'cloud' } as never)
   expect(seen.toasts).toHaveLength(1)
   rows = [row({ state: 'done' })]
   await $.command.run({ command: 'cloud' } as never)
   // Its only session finished: the band says once that everything of this session is finished (kit-cloud 2.10.0).
-  expect(seen.notes.map(n => n.text)).toEqual(['asking you a question: Fix the HUD (demo)', 'finished: Fix the HUD (demo)', 'every cloud session of this session is finished'])
+  expect(seen.notes.map(n => n.text)).toEqual(['asking (local Claude answers): Fix the HUD (demo)', 'finished: Fix the HUD (demo)', 'every cloud session of this session is finished'])
 })
 
 test('notifyInSession off keeps the band and says nothing', { options: { notifyInSession: false, scope: 'account+repo' } }, async ($, on) => {
@@ -714,7 +717,8 @@ test('language auto follows the Claude Code language setting: Vietnamese band, c
   expect(JSON.stringify(await $.command.run({ command: 'cloud', args: 'nope' } as never))).toContain('Không hiểu lệnh: /cloud nope')
   expect(JSON.stringify(await $.command.run({ command: 'cloud', args: 'untrack a1b2c3d4e5' } as never))).toContain('Đã ngừng theo dõi a1b2c3d4e5')
   const ui = await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'terminal', props: BAND })
-  expect((await ui.find({ type: 'Text', text: /1 cần bạn/ }))?.text).toContain('1 cần bạn')
+  expect((await ui.find({ type: 'Text', text: /1 chờ trả lời/ }))?.text).toContain('1 chờ trả lời')
+  expect(await ui.find({ type: 'Text', text: /cần bạn/ })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /1 đang làm/ }))?.text).toContain('1 đang làm')
   expect((await ui.find({ type: 'Text', text: /Xem ›/ }))?.text).toContain('Xem ›')
   await ui.press({ key: 'cloud-toggle' })
@@ -745,12 +749,12 @@ test('bandPlan: every session while it fits, then the finished folded, then "n m
   const r = (id: string, state: string, detail = '') => fromHub(row({ id, state, detail }))
   const rows = [r('q', 'question'), r('w1', 'working'), r('w2', 'working'), r('p', 'pr', 'PR #4 · CI passed'), r('d1', 'done'), r('d2', 'closed')]
   const kinds = (b: number) => bandPlan(rows, b).map(l => l.kind === 'group' ? `[${l.key}]` : l.kind === 'row' ? l.row.id + (l.last ? '.' : '') : l.kind === 'folded' ? `fold${l.count}` : `more${l.hidden}`)
-  expect(kinds(20)).toEqual(['[needs]', 'q.', '[running]', 'w1', 'w2.', '[review]', 'p.', '[finished]', 'd1', 'd2.'])
-  expect(kinds(9)).toEqual(['[needs]', 'q.', '[running]', 'w1', 'w2.', '[review]', 'p.', 'fold2'])
+  expect(kinds(20)).toEqual(['[answer]', 'q.', '[running]', 'w1', 'w2.', '[review]', 'p.', '[finished]', 'd1', 'd2.'])
+  expect(kinds(9)).toEqual(['[answer]', 'q.', '[running]', 'w1', 'w2.', '[review]', 'p.', 'fold2'])
   // Cut: the last session drawn ends the tree (└), then the count of the rest.
-  expect(kinds(5)).toEqual(['[needs]', 'q.', '[running]', 'w1.', 'more4'])
+  expect(kinds(5)).toEqual(['[answer]', 'q.', '[running]', 'w1.', 'more4'])
   // A cut right after a group's name drops the name: "more" counts its sessions.
-  expect(kinds(4)).toEqual(['[needs]', 'q.', 'more5'])
+  expect(kinds(4)).toEqual(['[answer]', 'q.', 'more5'])
   // The least room (2 lines): only the count of what did not fit, never a group's name with nothing under it.
   expect(kinds(0)).toEqual(['more6'])
   for (const b of [2, 3, 4, 5, 6, 7, 8, 9, 10]) expect(bandPlan(rows, b).length).toBeLessThanOrEqual(b)
@@ -778,7 +782,8 @@ test('the open band is a tree under its header: ⎿ before the first group, ├ 
   let texts = (await ui.findAll({ type: 'Text' })).map(x => x.text)
   expect(texts).toContain(' · demo')
   expect(texts).toContain('  ● ')
-  expect(texts).toContain('2 need you')
+  expect(texts).toContain('1 needs you')
+  expect(texts).toContain('1 to answer')
   expect(texts.some(x => x.includes('✓ '))).toBe(true)
   expect(texts.some(x => x.includes('Show ›'))).toBe(true)
   await ui.press({ key: 'cloud-toggle' })
@@ -786,6 +791,7 @@ test('the open band is a tree under its header: ⎿ before the first group, ├ 
   const at = (s: string) => texts.findIndex(x => x.includes(s))
   expect(texts.some(x => x.includes('Hide ‹'))).toBe(true)
   expect(texts[at('Needs you') - 1]).toBe('  ⎿  ')
+  expect(at('Needs you')).toBeLessThan(at('Asking, local Claude answers'))
   expect(at('├ ')).toBeLessThan(at('Add CSV export'))
   // The repo prefix of a title is dropped: the header names the repo already.
   expect(texts.some(x => x.startsWith('demo: '))).toBe(false)
@@ -827,8 +833,8 @@ test('layout: a session line and the header never pass the band\'s width, from 4
     return `[ ${t.bandName}${f.where ? ' · payments-dashboard-api' : ''}${body}   ${isOpen ? t.hide : t.showSessions} ]`
   }
   for (let cols = 40; cols <= 160; cols++) for (const open of [false, true]) expect([...drawn(cols, open)].length, `cols ${cols}`).toBeLessThanOrEqual(cols)
-  expect(drawn(160, false)).toContain('· payments-dashboard-api  ● 1 cần bạn')
-  expect(drawn(60, false)).toContain('1 cần bạn')
+  expect(drawn(160, false)).toContain('· payments-dashboard-api  ● 1 chờ trả lời')
+  expect(drawn(60, false)).toContain('1 chờ trả lời')
   expect(wrappedRows('x'.repeat(150), 75)).toBe(2)
   expect(wrappedRows('', 75)).toBe(1)
 })
@@ -1333,7 +1339,9 @@ test('pipeline: each state as four steps and whose turn it is', () => {
   const red = at({ state: 'pr', detail: 'PR #72 · CI failed' })
   expect(steps(red)).toBe('● → ✕ → ○ → ○')
   expect(pipeline(red).turn).toBe('cloud')
-  expect(pipeline(at({ state: 'question', detail: 'PR #72 · asking' })).turn).toBe('you')
+  // A cloud question is local Claude's to answer (it asks the person itself when it must): never "needs you".
+  expect(pipeline(at({ state: 'question', detail: 'PR #72 · asking' })).turn).toBe('local')
+  expect(pipeline(at({ state: 'silent', detail: 'silent 40 min' })).turn).toBe('you')
   const merged = { state: 'done', detail: 'merged #72', prUrl: 'https://github.com/octo/demo/pull/72', active: false }
   expect(steps(at(merged, 'pending'))).toBe('✓ → ✓ → ✓ → ◐ to deploy')
   expect(pipeline(at(merged, 'pending')).turn).toBe('local')

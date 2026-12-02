@@ -1,5 +1,14 @@
 # Changelog
 
+## kit-cloud 2.14.0
+
+- **A cloud session's question is local Claude's to answer, not yours.** The local Claude session answers a cloud
+  session's question, or asks you itself when it must. The band now puts such a session in its own group, "Asking, local
+  Claude answers" (`n to answer`), with the turn "local Claude's turn", instead of "Needs you". A silent session or a
+  failed CI still needs you.
+- Installs kit-cloud-pilot 1.14.0: a question whose answer went stale stops showing as asking once the cloud session
+  pushes again, and `cloud-pilot dismiss` clears a question you handled some other way.
+
 ## kit-cloud 2.13.1
 
 - A merge that is already live still does not wake Claude, but you now get one line saying it is merged and live

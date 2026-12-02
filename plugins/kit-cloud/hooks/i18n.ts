@@ -18,10 +18,11 @@ export type Strings = {
   needsYou: (n: number) => string
   nothingNeedsYou: string
   inReview: (n: number) => string
-  group: Record<'needs' | 'merge' | 'deploy' | 'running' | 'review' | 'finished', string>
+  group: Record<'needs' | 'answer' | 'merge' | 'deploy' | 'running' | 'review' | 'finished', string>
   // Deploy (the deployCheck option)
   toDeploy: (n: number) => string
   toMerge: (n: number) => string
+  toAnswer: (n: number) => string
   allFinished: string
   allDeployed: string
   deployWord: Record<DeployState, string>
@@ -167,9 +168,10 @@ const en: Strings = {
   needsYou: n => `${n} need${n === 1 ? 's' : ''} you`,
   nothingNeedsYou: 'Nothing needs you',
   inReview: n => `${n} in review`,
-  group: { needs: 'Needs you', merge: 'Ready, local Claude merges', deploy: 'Merged, not deployed', running: 'Working', review: 'In review', finished: 'Finished' },
+  group: { needs: 'Needs you', answer: 'Asking, local Claude answers', merge: 'Ready, local Claude merges', deploy: 'Merged, not deployed', running: 'Working', review: 'In review', finished: 'Finished' },
   toDeploy: n => `${n} not deployed`,
   toMerge: n => `${n} to merge`,
+  toAnswer: n => `${n} to answer`,
   allFinished: '✓ All finished',
   allDeployed: '✓ All done · deployed',
   deployWord: { pending: 'not deployed', deployed: 'deployed', none: 'nothing to deploy' },
@@ -299,7 +301,7 @@ const en: Strings = {
     deployMissing: path => `deploy check ${path} not found`,
     deployFix: 'fix the deployCheck path in /config, or clear it to stop checking deploys',
   },
-  changed: { asking: 'asking you a question', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent', 'not-deployed': 'merged, still not deployed after 15 min', live: 'merged and live, nothing left to do' },
+  changed: { asking: 'asking (local Claude answers)', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent', 'not-deployed': 'merged, still not deployed after 15 min', live: 'merged and live, nothing left to do' },
   notifyTitle: 'Cloud',
 }
 
@@ -312,9 +314,10 @@ const vi: Strings = {
   needsYou: n => `${n} cần bạn`,
   nothingNeedsYou: 'Không có gì cần bạn',
   inReview: n => `${n} chờ duyệt`,
-  group: { needs: 'Cần bạn', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chưa deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
+  group: { needs: 'Cần bạn', answer: 'Cloud hỏi, Claude local trả lời', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chưa deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
   toDeploy: n => `${n} chưa deploy`,
   toMerge: n => `${n} chờ gộp`,
+  toAnswer: n => `${n} chờ trả lời`,
   allFinished: '✓ Tất cả đã xong',
   allDeployed: '✓ Xong hết · đã deploy',
   deployWord: { pending: 'chưa deploy', deployed: 'đã deploy', none: 'không cần deploy' },
@@ -444,7 +447,7 @@ const vi: Strings = {
     deployMissing: path => `không tìm thấy lệnh kiểm tra deploy ${path}`,
     deployFix: 'sửa đường dẫn deployCheck trong /config, hoặc xóa nó để thôi kiểm tra deploy',
   },
-  changed: { asking: 'đang hỏi bạn', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng', 'not-deployed': 'đã gộp, sau 15 phút vẫn chưa deploy', live: 'đã gộp và đã live, không còn việc gì' },
+  changed: { asking: 'đang hỏi (Claude local trả lời)', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng', 'not-deployed': 'đã gộp, sau 15 phút vẫn chưa deploy', live: 'đã gộp và đã live, không còn việc gì' },
   notifyTitle: 'Cloud',
 }
 
