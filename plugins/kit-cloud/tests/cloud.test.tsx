@@ -1364,7 +1364,7 @@ test('pipeline (cloud-pilot 1.12): a draft or a PR not found ready is the cloud 
   expect(pipeline(busy).turn).toBe('cloud')
   expect(headline([draft, busy]).map(p => p.text)).toEqual(['Nothing needs you', '2 in review'])
   // Told as ready-to-merge: the cloud session ended without merging, local Claude merges it; the header agrees.
-  const ready = at({ detail: 'PR #76 · CI passed · ready to merge', draft: false, ready: true })
+  const ready = at({ detail: 'PR #76 · ready to merge', draft: false, ready: true })
   expect(steps(ready)).toBe('✓ → ✓ → ◐ to merge → ○')
   expect(pipeline(ready).turn).toBe('local')
   expect(groupOf(ready)).toBe('merge')
@@ -1376,6 +1376,9 @@ test('pipeline (cloud-pilot 1.12): a draft or a PR not found ready is the cloud 
   const red = at({ detail: 'PR #76 · CI failed', ready: true })
   expect(groupOf(red)).toBe('needs')
   expect(pipeline(red).turn).toBe('cloud')
+  // Quiet and not ready (a review blocks it): the band cannot say the cloud is at work; it shows as before.
+  expect(steps(at({ detail: 'PR #80 · CI passed', draft: false, ready: false, quiet: true }))).toBe('● → ✓ → ◐ to merge → ○')
+  expect(fromHub(row({ state: 'pr', quiet: true }))).toMatchObject({ quiet: true })
   // An older hub sends neither flag: the open PR shows as before.
   expect(fromHub(row({ state: 'pr' }))).not.toHaveProperty('ready')
   expect(steps(at({ detail: 'PR #72' }))).toBe('● → ✓ → ◐ to merge → ○')

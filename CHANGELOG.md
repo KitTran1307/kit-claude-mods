@@ -1,5 +1,11 @@
 # Changelog
 
+## kit-cloud 2.12.1
+
+- A PR that is not a draft but cannot merge (a review or its base blocks it) and has been untouched for 10 minutes no
+  longer reads "cloud at work": it shows as an open PR waiting, as before. Installs kit-cloud-pilot 1.12.1, which waits
+  10 minutes from when a PR became mergeable before calling it ready.
+
 ## kit-cloud 2.12.0
 
 - **A draft PR, or one the cloud session is still working on, no longer reads "to merge, local Claude's turn".** With

@@ -20,6 +20,8 @@ export type CloudRow = {
   /** An open PR: a draft (cloud still at work), or ready = told to the local session as ready to merge (cloud-pilot 1.12+). */
   draft?: boolean
   ready?: boolean
+  /** Not ready and untouched 10 min (a review or the base blocks it): the band no longer says the cloud is at work. */
+  quiet?: boolean
   /**
    * A merged session's deploy, from the `deployCheck` command: not deployed yet, deployed, or nothing to deploy.
    * Absent when no check is set or it could not tell.

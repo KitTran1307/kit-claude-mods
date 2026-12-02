@@ -31,6 +31,8 @@ export type HubRow = {
   /** An open PR (cloud-pilot 1.12+): a draft; ready = the hub told the local session to merge it (ready-to-merge). */
   draft?: boolean
   ready?: boolean
+  /** Not ready and untouched 10 min (cloud-pilot 1.12.1+): a review or the base blocks it, the cloud may be done. */
+  quiet?: boolean
 }
 
 const STATE_MAP: Record<string, CloudState> = {
@@ -54,6 +56,7 @@ export function fromHub(r: HubRow): CloudRow {
     pr: prNumber(r),
     ...(typeof r.draft === 'boolean' ? { draft: r.draft } : {}),
     ...(typeof r.ready === 'boolean' ? { ready: r.ready } : {}),
+    ...(typeof r.quiet === 'boolean' ? { quiet: r.quiet } : {}),
   }
 }
 
@@ -637,9 +640,10 @@ export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: T
   // often goes on pushing after opening it (owner 2026-12-02: #76 "đang làm tiếp" while the band read finished).
   // cloud-pilot 1.12+ says more: a draft, or a PR not yet found ready (ready false), is still the cloud's work and
   // nothing waits to merge; a PR it told as ready-to-merge is local Claude's to merge (2026-12-02: drafts #78, #59
-  // read "to merge, local Claude's turn"). An older hub says neither: the open PR shows as before.
+  // read "to merge, local Claude's turn"). A non-draft PR left quiet but not ready (a review or its base blocks it), or
+  // one from an older hub, shows as before: the band cannot tell that the cloud is still at it.
   const ready = readyToMerge(r)
-  const atWork = r.state === 'pr' && !failing && !ready && (r.draft === true || r.ready === false)
+  const atWork = r.state === 'pr' && !failing && !ready && (r.draft === true || (r.ready === false && r.quiet !== true))
   const cloud: Step = r.state === 'working' || atWork ? { mark: '●', color: 'success', word: t.step.working }
     : ready ? ok
     : r.state === 'pr' ? { mark: '●', color: 'success' }
