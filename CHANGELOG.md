@@ -1,5 +1,14 @@
 # Changelog
 
+## kit-cloud 2.13.0
+
+- **A merge that is already live no longer wakes Claude.** With `deployCheck` set, a `merged` event is checked first;
+  when the check says the merge is deployed (or has nothing to deploy), it is only logged, since nothing is left to do
+  (for example when this session merged and shipped the PR itself). A merge not live yet wakes Claude as before.
+- Installs kit-cloud-pilot 1.13.0: a draft PR wakes nobody until it is marked ready, a cloud session whose status line
+  says it is blocked (its own merge was refused, say) is heard at once, and a mergeable PR whose session says it is
+  done is ready to merge without the 10 minute wait.
+
 ## kit-cloud 2.12.1
 
 - A PR that is not a draft but cannot merge (a review or its base blocks it) and has been untouched for 10 minutes no

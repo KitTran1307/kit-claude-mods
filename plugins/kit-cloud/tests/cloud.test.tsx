@@ -5,7 +5,7 @@ import { settingsFrom } from '../hooks/register'
 import { MIN_CLAUDE, MIN_PILOT } from '../hooks/register'
 import { STRINGS, changeText, languageFromSetting, languageOption } from '../hooks/i18n'
 import {
-  HUB_STALE_MS, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, accountName, agoText, asideNote, bandPlan, changes, checkLine, cleanText, flagValue, olderThan, parseQuestions, pilotLacks, prNumber, rowIdAt, headerFit, rowLayout, wrappedRows, fit, fromHub, ghSlug, githubNote, groupOf, grouped, headline, inScope, markOf, queueFileName, queueHasEvents, shortTitle, parseCommand, safeUrl, snapshot, staleNote, summary, table, waiterNote, wakeBatch,
+  HUB_STALE_MS, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, agoText, asideNote, bandPlan, changes, checkLine, cleanText, flagValue, olderThan, parseQuestions, pilotLacks, prNumber, rowIdAt, headerFit, rowLayout, wrappedRows, fit, fromHub, ghSlug, githubNote, groupOf, grouped, headline, inScope, markOf, queueFileName, queueHasEvents, shortTitle, parseCommand, safeUrl, snapshot, staleNote, summary, table, waiterNote, wakeBatch,
 } from '../hooks/status'
 import type { HubRow } from '../hooks/status'
 
@@ -1437,3 +1437,29 @@ test('the folded band lists each session as four steps under a legend, and says 
     await ui.unmount()
   }
 })
+
+test('wakeWorthy: a merge already deployed (or with nothing to deploy) wakes nobody; everything else still does', () => {
+  const ev = [MERGED, { kind: 'pr-opened', trackId: 'a1b2c3d4e5' }, { kind: 'merged', trackId: 'other' }, { kind: 'merged' }]
+  const states: Record<string, 'deployed' | 'none' | 'pending' | 'unknown'> = { a1b2c3d4e5: 'deployed', other: 'pending' }
+  expect(wakeWorthy(ev, id => states[id])).toEqual(ev.slice(1))
+  expect(wakeWorthy([MERGED], () => 'none')).toEqual([])
+  expect(wakeWorthy([MERGED], () => 'unknown')).toEqual([MERGED])
+  expect(wakeWorthy([MERGED], () => undefined)).toEqual([MERGED])
+})
+
+for (const [line, code, woken] of [['deployed: website', 0, false], ['nothing to deploy now: mobile ships in an approved release batch', 3, false], ['not deployed: website', 10, true], ['boom', 2, true]] as const) {
+  test(`wakeSession + deployCheck: a merged event whose check exits ${code} ${woken ? 'wakes Claude' : 'is only logged'}`, { options: { deployCheck: '/kit/deployed.mjs' } }, async ($, on) => {
+    let queue = JSON.stringify([MERGED])
+    const seen = engine(on, {
+      deploy: () => [line, code],
+      queue: () => queue,
+      state: () => JSON.stringify({ hub: { polledMs: NOW_MS - 60_000 }, rows: [merged({ ownerSessionId: 'sess-1' })] }),
+      hubOut: a => (a.includes('take') ? (queue = '[]', JSON.stringify({ status: 'events', count: 1, events: [MERGED] })) : '{"ok":true}'),
+    })
+    await $.session.start({ cwd: '/work/demo', surface: 'terminal', isInteractive: true })
+    await seen.tick()
+    expect(takes(seen)).toHaveLength(1)
+    expect(seen.argv.some(a => a.includes('--pr'))).toBe(true)
+    expect(seen.prompts).toHaveLength(woken ? 1 : 0)
+  })
+}

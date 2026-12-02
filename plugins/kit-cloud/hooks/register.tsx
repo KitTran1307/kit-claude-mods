@@ -8,7 +8,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { CloudRow } from '../types'
 import { STRINGS, changeText, languageFromSetting, languageOption } from './i18n'
 import type { LanguageOption, Strings } from './i18n'
-import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch } from './status'
+import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch } from './status'
 import type { BandLine, Check, HubRow, PilotQuestion, Scope, ScopeMode, Snapshot } from './status'
 
 const rows = atom({ plugin: 'kit-cloud', key: 'rows' } as const, [] as CloudRow[], { shape: 'rows-1' })
@@ -185,7 +185,7 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     const note = waiterNote(file.rows, sid, file.waiting, file.queued, t)
     // With wakeSession this plugin is the waiter once cloud-pilot's take has answered: no wait needs to run. The note
     // asks for one when take is missing (an old cloud-pilot) or never answered.
-    if (timer && settings.wakeSession && (await personHere($))) await wake($, sid, Boolean(note) && takeWorks === null)
+    if (timer && settings.wakeSession && (await personHere($))) await wake($, sid, Boolean(note) && takeWorks === null, list, nowMs)
     await update($, noWaiter, () => (settings.wakeSession && takeWorks ? '' : note))
     // The first of this band's repos whose last poll failed, said plainly (sign in, install gh, offline...).
     const failing = [...new Set(mine.filter(r => r.active).map(r => r.repo))].map(repo => file.errors?.[repo]).find(Boolean)
@@ -239,7 +239,7 @@ async function personHere($: EngineInterface): Promise<boolean> {
  * first, so an empty queue costs one small file read per refresh and no process. Events taken but not delivered are
  * kept and sent again on the next refresh.
  */
-async function wake($: EngineInterface, sid: string, probe: boolean): Promise<void> {
+async function wake($: EngineInterface, sid: string, probe: boolean, list: CloudRow[] = [], nowMs = 0): Promise<void> {
   if (waking || !sid || takeWorks === false) return
   waking = true
   try {
@@ -254,6 +254,8 @@ async function wake($: EngineInterface, sid: string, probe: boolean): Promise<vo
       if (r.status !== 'events' || !Array.isArray(r.events)) return
       pending = r.events
       toldPending = false
+      pending = await liveMergesDropped($, pending, list, nowMs)
+      if (!pending.length) return
     }
     const { text, rest } = wakeBatch(pending)
     const sent = await Promise.resolve($.prompt.submit({ text })).catch((err: unknown) => ({ drop: String(err) })) as { drop?: string } | undefined
@@ -329,6 +331,39 @@ function deployNews(list: CloudRow[], nowMs: number): string[] {
   return out
 }
 
+/**
+ * The taken events without the merges already live: each `merged` event's row is checked now (the deploy check, at
+ * most 5 rows) unless its answer is known, and a deployed or nothing-to-deploy merge is logged, not handed to Claude.
+ */
+async function liveMergesDropped($: EngineInterface, events: unknown[], list: CloudRow[], nowMs: number): Promise<unknown[]> {
+  if (!settings.deployCheck) return events
+  const ids = new Set(events.map(e => (e as { kind?: unknown; trackId?: unknown })?.kind === 'merged' ? (e as { trackId?: unknown }).trackId : undefined).filter((x): x is string => typeof x === 'string'))
+  const rowOf = (id: string) => list.find(r => r.id === id && deployCheckable(r))
+  for (const id of [...ids].slice(0, 5)) {
+    const r = rowOf(id)
+    const known = r ? deploys.get(deployKey(r)) : undefined
+    if (r && (!known || known.state === 'pending' || known.state === 'unknown')) await deployNow($, r, nowMs)
+  }
+  const kept = wakeWorthy(events, id => { const r = rowOf(id); return r ? deploys.get(deployKey(r))?.state : undefined })
+  if (kept.length < events.length) $.ui.log(`kit-cloud: ${events.length - kept.length} merge(s) already deployed: logged, nobody woken`, { to: 'debug' })
+  return kept
+}
+
+/** Runs the deployCheck command for one row and keeps its answer; true when the answer changed. */
+async function deployNow($: EngineInterface, r: CloudRow, nowMs: number): Promise<boolean> {
+  let res: ReturnType<typeof deployResult>
+  try {
+    const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd: r.repoRoot, timeoutMs: 60_000 })
+    res = deployResult(run.exitCode, run.stdout)
+  } catch (err) {
+    $.ui.log(`kit-cloud: deploy check did not run: ${String(err)}`, { to: 'debug' })
+    res = { state: 'unknown', note: '' }
+  }
+  const changed = deploys.get(deployKey(r))?.state !== res.state
+  deploys.set(deployKey(r), { ...res, checkedMs: nowMs })
+  return changed
+}
+
 /** The deployCheck command line for a row: a .js/.mjs/.cjs file runs with node; the row goes in as flags. */
 export function deployArgv(command: string, r: CloudRow): string[] {
   const args = ['--repo', r.slug ?? '', '--pr', String(r.pr ?? 0), '--repo-root', r.repoRoot ?? '']
@@ -350,18 +385,7 @@ async function checkDeploys($: EngineInterface, list: CloudRow[], nowMs: number)
   checkingDeploys = true
   let changed = false
   try {
-    for (const r of due) {
-      let res: ReturnType<typeof deployResult>
-      try {
-        const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd: r.repoRoot, timeoutMs: 60_000 })
-        res = deployResult(run.exitCode, run.stdout)
-      } catch (err) {
-        $.ui.log(`kit-cloud: deploy check did not run: ${String(err)}`, { to: 'debug' })
-        res = { state: 'unknown', note: '' }
-      }
-      if (deploys.get(deployKey(r))?.state !== res.state) changed = true
-      deploys.set(deployKey(r), { ...res, checkedMs: nowMs })
-    }
+    for (const r of due) if (await deployNow($, r, nowMs)) changed = true
   } finally {
     checkingDeploys = false
   }

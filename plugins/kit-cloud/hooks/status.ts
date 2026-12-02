@@ -73,6 +73,20 @@ export function deployResult(exitCode: number | null | undefined, stdout: string
   return { state, note: cleanText(String(stdout ?? '').split(/\r?\n/).find(l => l.trim()) ?? '', 80) }
 }
 
+/**
+ * The events worth waking Claude for: a `merged` whose deploy check already says deployed (or nothing to deploy) is left
+ * out, since nothing is left to do (2026-12-02: the local session merged and shipped a PR itself, then was woken by
+ * that very merge). Every other event, and a merge not known to be live, still wakes.
+ */
+export function wakeWorthy(events: unknown[], deployOf: (trackId: string) => DeployState | 'unknown' | undefined): unknown[] {
+  return events.filter(e => {
+    const o = (e ?? {}) as { kind?: unknown; trackId?: unknown }
+    if (o.kind !== 'merged' || typeof o.trackId !== 'string') return true
+    const s = deployOf(o.trackId)
+    return !(s === 'deployed' || s === 'none')
+  })
+}
+
 /** The cache key of a row's deploy check: a new PR on the same track is checked again. */
 export const deployKey = (r: CloudRow): string => `${r.id}#${r.pr ?? 0}`
 
