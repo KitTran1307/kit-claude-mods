@@ -6,7 +6,7 @@ export type Lang = 'en' | 'vi'
 export type LanguageOption = 'auto' | 'en' | 'vi'
 
 /** What a change in a session is called when it is announced. */
-export type ChangeKind = 'asking' | 'ci-failed' | 'pr' | 'finished' | 'silent' | 'not-deployed'
+export type ChangeKind = 'asking' | 'ci-failed' | 'pr' | 'finished' | 'silent' | 'not-deployed' | 'live'
 
 export type Strings = {
   // Band
@@ -299,7 +299,7 @@ const en: Strings = {
     deployMissing: path => `deploy check ${path} not found`,
     deployFix: 'fix the deployCheck path in /config, or clear it to stop checking deploys',
   },
-  changed: { asking: 'asking you a question', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent', 'not-deployed': 'merged, still not deployed after 15 min' },
+  changed: { asking: 'asking you a question', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent', 'not-deployed': 'merged, still not deployed after 15 min', live: 'merged and live, nothing left to do' },
   notifyTitle: 'Cloud',
 }
 
@@ -444,7 +444,7 @@ const vi: Strings = {
     deployMissing: path => `không tìm thấy lệnh kiểm tra deploy ${path}`,
     deployFix: 'sửa đường dẫn deployCheck trong /config, hoặc xóa nó để thôi kiểm tra deploy',
   },
-  changed: { asking: 'đang hỏi bạn', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng', 'not-deployed': 'đã gộp, sau 15 phút vẫn chưa deploy' },
+  changed: { asking: 'đang hỏi bạn', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng', 'not-deployed': 'đã gộp, sau 15 phút vẫn chưa deploy', live: 'đã gộp và đã live, không còn việc gì' },
   notifyTitle: 'Cloud',
 }
 

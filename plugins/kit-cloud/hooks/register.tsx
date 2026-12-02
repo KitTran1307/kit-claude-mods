@@ -339,13 +339,25 @@ async function liveMergesDropped($: EngineInterface, events: unknown[], list: Cl
   if (!settings.deployCheck) return events
   const ids = new Set(events.map(e => (e as { kind?: unknown; trackId?: unknown })?.kind === 'merged' ? (e as { trackId?: unknown }).trackId : undefined).filter((x): x is string => typeof x === 'string'))
   const rowOf = (id: string) => list.find(r => r.id === id && deployCheckable(r))
-  for (const id of [...ids].slice(0, 5)) {
+  // At once, not one after another: a slow check must not hold a question that came in the same batch for minutes.
+  await Promise.all([...ids].slice(0, 5).map(async id => {
     const r = rowOf(id)
     const known = r ? deploys.get(deployKey(r)) : undefined
     if (r && (!known || known.state === 'pending' || known.state === 'unknown')) await deployNow($, r, nowMs)
-  }
+  }))
   const kept = wakeWorthy(events, id => { const r = rowOf(id); return r ? deploys.get(deployKey(r))?.state : undefined })
-  if (kept.length < events.length) $.ui.log(`kit-cloud: ${events.length - kept.length} merge(s) already deployed: logged, nobody woken`, { to: 'debug' })
+  if (kept.length < events.length) {
+    $.ui.log(`kit-cloud: ${events.length - kept.length} merge(s) already deployed: logged, nobody woken`, { to: 'debug' })
+    // Claude is not woken, but the person still hears that the work is live (a cloud session may have merged and shipped
+    // it on its own: review 2026-12-02), one line per merge.
+    if (settings.notifyInSession) {
+      for (const e of events) {
+        if (kept.includes(e)) continue
+        const r = rowOf(String((e as { trackId?: unknown }).trackId ?? ''))
+        if (r) tell($, changeText(t, 'live', r))
+      }
+    }
+  }
   return kept
 }
 

@@ -1461,5 +1461,7 @@ for (const [line, code, woken] of [['deployed: website', 0, false], ['nothing to
     expect(takes(seen)).toHaveLength(1)
     expect(seen.argv.some(a => a.includes('--pr'))).toBe(true)
     expect(seen.prompts).toHaveLength(woken ? 1 : 0)
+    // Not woken: the person still hears it is live, once.
+    expect(seen.toasts.filter(x => x.includes('merged and live'))).toHaveLength(woken ? 0 : 1)
   })
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## kit-cloud 2.13.1
+
+- A merge that is already live still does not wake Claude, but you now get one line saying it is merged and live
+  (the cloud session may have merged and shipped it on its own). The deploy checks of several merges run at once, so a
+  slow one no longer holds a question that came in the same batch.
+- Installs kit-cloud-pilot 1.13.1 (fixes from the review of 1.13.0).
+
 ## kit-cloud 2.13.0
 
 - **A merge that is already live no longer wakes Claude.** With `deployCheck` set, a `merged` event is checked first;
