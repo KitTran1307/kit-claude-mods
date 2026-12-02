@@ -1,12 +1,12 @@
 // Every user-visible string of kit-cloud, in English and Vietnamese. Both tables have the same keys: the `Strings`
 // type makes a missing key a type error. Command names, ids, URLs, `gh`, `node` and `claude/*` stay as they are.
-import type { CloudState } from '../types'
+import type { CloudState, DeployState } from '../types'
 
 export type Lang = 'en' | 'vi'
 export type LanguageOption = 'auto' | 'en' | 'vi'
 
 /** What a change in a session is called when it is announced. */
-export type ChangeKind = 'asking' | 'ci-failed' | 'pr' | 'finished' | 'silent'
+export type ChangeKind = 'asking' | 'ci-failed' | 'pr' | 'finished' | 'silent' | 'not-deployed'
 
 export type Strings = {
   // Band
@@ -18,7 +18,19 @@ export type Strings = {
   needsYou: (n: number) => string
   nothingNeedsYou: string
   inReview: (n: number) => string
-  group: Record<'needs' | 'running' | 'review' | 'finished', string>
+  group: Record<'needs' | 'merge' | 'deploy' | 'running' | 'review' | 'finished', string>
+  // Deploy (the deployCheck option)
+  toDeploy: (n: number) => string
+  toMerge: (n: number) => string
+  allFinished: string
+  allDeployed: string
+  deployWord: Record<DeployState, string>
+  allDoneNews: (deployed: boolean) => string
+  // The four-step line of each session (owner's pick 2026-12-02): Cloud → PR → Merge → Live, and whose turn it is
+  stepsLegend: string
+  step: { waitMerge: string; waitDeploy: string; live: string; noDeploy: string; working: string }
+  turn: { local: string; you: string; cloud: string }
+  morePipelines: (n: number) => string
   // Summary parts
   sumAsking: (n: number) => string
   sumWorking: (n: number) => string
@@ -138,6 +150,9 @@ export type Doc = {
   notifyOn: string
   notifyOff: string
   notifyFix: string
+  deployOn: (path: string) => string
+  deployMissing: (path: string) => string
+  deployFix: string
 }
 
 const colon = (label: string, row: { title: string; repo: string }) => `${label}: ${row.title || '?'} (${row.repo})`
@@ -152,7 +167,17 @@ const en: Strings = {
   needsYou: n => `${n} need${n === 1 ? 's' : ''} you`,
   nothingNeedsYou: 'Nothing needs you',
   inReview: n => `${n} in review`,
-  group: { needs: 'Needs you', running: 'Working', review: 'In review', finished: 'Finished' },
+  group: { needs: 'Needs you', merge: 'Ready, local Claude merges', deploy: 'Merged, not deployed', running: 'Working', review: 'In review', finished: 'Finished' },
+  toDeploy: n => `${n} not deployed`,
+  toMerge: n => `${n} to merge`,
+  allFinished: '✓ All finished',
+  allDeployed: '✓ All done · deployed',
+  deployWord: { pending: 'not deployed', deployed: 'deployed', none: 'nothing to deploy' },
+  allDoneNews: deployed => (deployed ? 'every cloud session of this session is done and deployed' : 'every cloud session of this session is finished'),
+  stepsLegend: 'Cloud → PR → Merge → Live',
+  step: { waitMerge: 'to merge', waitDeploy: 'to deploy', live: 'live', noDeploy: 'no deploy', working: 'working' },
+  turn: { local: "local Claude's turn", you: 'needs you', cloud: 'cloud at work' },
+  morePipelines: n => `… ${n} more: Show ›`,
   sumAsking: n => `${n} asking`,
   sumWorking: n => `${n} working`,
   sumPr: (n, failing) => `${n} with PR` + (failing ? ` (${failing} CI failed)` : ''),
@@ -270,8 +295,11 @@ const en: Strings = {
     notifyOn: 'desktop notifications on when no session is open',
     notifyOff: 'desktop notifications off when no session is open',
     notifyFix: 'turn notifications on in /config if you want them',
+    deployOn: path => `deploy check: ${path}`,
+    deployMissing: path => `deploy check ${path} not found`,
+    deployFix: 'fix the deployCheck path in /config, or clear it to stop checking deploys',
   },
-  changed: { asking: 'asking you a question', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent' },
+  changed: { asking: 'asking you a question', 'ci-failed': 'CI failed', pr: 'PR opened', finished: 'finished', silent: 'went silent', 'not-deployed': 'merged, still not deployed after 15 min' },
   notifyTitle: 'Cloud',
 }
 
@@ -284,7 +312,17 @@ const vi: Strings = {
   needsYou: n => `${n} cần bạn`,
   nothingNeedsYou: 'Không có gì cần bạn',
   inReview: n => `${n} chờ duyệt`,
-  group: { needs: 'Cần bạn', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
+  group: { needs: 'Cần bạn', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chưa deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
+  toDeploy: n => `${n} chưa deploy`,
+  toMerge: n => `${n} chờ gộp`,
+  allFinished: '✓ Tất cả đã xong',
+  allDeployed: '✓ Xong hết · đã deploy',
+  deployWord: { pending: 'chưa deploy', deployed: 'đã deploy', none: 'không cần deploy' },
+  allDoneNews: deployed => (deployed ? 'mọi phiên cloud của phiên này đã xong và đã deploy' : 'mọi phiên cloud của phiên này đã xong'),
+  stepsLegend: 'Cloud → PR → Gộp → Live',
+  step: { waitMerge: 'chờ gộp', waitDeploy: 'chờ deploy', live: 'live', noDeploy: 'không cần deploy', working: 'đang làm' },
+  turn: { local: 'Claude local cần làm', you: 'Cần bạn', cloud: 'cloud đang làm' },
+  morePipelines: n => `… còn ${n} việc: Xem ›`,
   sumAsking: n => `${n} đang hỏi bạn`,
   sumWorking: n => `${n} đang làm`,
   sumPr: (n, failing) => `${n} có PR` + (failing ? ` (${failing} CI lỗi)` : ''),
@@ -402,8 +440,11 @@ const vi: Strings = {
     notifyOn: 'bật thông báo desktop khi không có phiên nào mở',
     notifyOff: 'tắt thông báo desktop khi không có phiên nào mở',
     notifyFix: 'bật notifications trong /config nếu bạn muốn',
+    deployOn: path => `kiểm tra deploy: ${path}`,
+    deployMissing: path => `không tìm thấy lệnh kiểm tra deploy ${path}`,
+    deployFix: 'sửa đường dẫn deployCheck trong /config, hoặc xóa nó để thôi kiểm tra deploy',
   },
-  changed: { asking: 'đang hỏi bạn', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng' },
+  changed: { asking: 'đang hỏi bạn', 'ci-failed': 'CI lỗi', pr: 'có PR', finished: 'đã xong', silent: 'im lặng', 'not-deployed': 'đã gộp, sau 15 phút vẫn chưa deploy' },
   notifyTitle: 'Cloud',
 }
 

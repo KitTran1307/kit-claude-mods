@@ -13,7 +13,21 @@ export type CloudRow = {
   state: CloudState
   /** Detail shown after the state, e.g. "pushed 3 min ago", "PR #88 · CI running". */
   detail: string
+  /** The repo as owner/name, its local clone and the PR number (0 when none): what a deploy check is asked about. */
+  slug?: string
+  repoRoot?: string
+  pr?: number
+  /** An open PR: a draft (cloud still at work), or ready = told to the local session as ready to merge (cloud-pilot 1.12+). */
+  draft?: boolean
+  ready?: boolean
+  /**
+   * A merged session's deploy, from the `deployCheck` command: not deployed yet, deployed, or nothing to deploy.
+   * Absent when no check is set or it could not tell.
+   */
+  deploy?: DeployState
 }
+
+export type DeployState = 'pending' | 'deployed' | 'none'
 
 declare module 'claude-code' {
   interface PluginState {

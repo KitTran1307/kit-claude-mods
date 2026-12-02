@@ -8,7 +8,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { CloudRow } from '../types'
 import { STRINGS, changeText, languageFromSetting, languageOption } from './i18n'
 import type { LanguageOption, Strings } from './i18n'
-import { GROUP_COLOR, MAX_TEXT, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch } from './status'
+import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch } from './status'
 import type { BandLine, Check, HubRow, PilotQuestion, Scope, ScopeMode, Snapshot } from './status'
 
 const rows = atom({ plugin: 'kit-cloud', key: 'rows' } as const, [] as CloudRow[], { shape: 'rows-1' })
@@ -30,6 +30,8 @@ type Settings = {
   wakeSession: boolean
   deleteMergedBranches: boolean
   language: LanguageOption
+  /** A command that says whether a merged session's work is deployed (see deployResult); '' checks nothing. */
+  deployCheck: string
 }
 
 export function settingsFrom(options: PluginOptions | undefined): Settings {
@@ -45,6 +47,7 @@ export function settingsFrom(options: PluginOptions | undefined): Settings {
     wakeSession: flag(o.wakeSession, true),
     deleteMergedBranches: flag(o.deleteMergedBranches, false),
     language: languageOption(o.language),
+    deployCheck: typeof o.deployCheck === 'string' ? o.deployCheck.trim().slice(0, 500) : '',
   }
 }
 
@@ -171,10 +174,12 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     const sid = await $.session.id()
     const mine = scope ? file.rows.filter(r => inScope(r, { ...scope!, sessionId: sid }, settings.scope)) : file.rows
     const nowMs = await $.clock.now()
-    const list = mine.map(fromHub)
+    const list = withDeploy(mine.map(fromHub), deploys, t)
     // Before any further await: a timer refresh and a command's refresh must not both announce the same change.
     const happened = changes(previous, list)
     previous = snapshot(list)
+    // Also before any await: a slower refresh holding an older list must not flip the all-done state back.
+    const news = deployNews(list, nowMs)
     await update($, rows, () => list)
     await update($, stale, () => staleNote(file.polledMs, nowMs, mine.some(r => r.active), t))
     const note = waiterNote(file.rows, sid, file.waiting, file.queued, t)
@@ -186,7 +191,11 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     const failing = [...new Set(mine.filter(r => r.active).map(r => r.repo))].map(repo => file.errors?.[repo]).find(Boolean)
     // A GitHub poll failing here first; else this account set aside by cloud-pilot (its sessions cannot push).
     await update($, ghProblem, () => githubNote(failing, t) || asideNote(file.accounts, scope?.account, t))
-    if (settings.notifyInSession) announce($, happened)
+    if (settings.notifyInSession) {
+      announce($, happened)
+      for (const text of news) tell($, text)
+    }
+    if (settings.deployCheck) void checkDeploys($, list, nowMs)
     await update($, lastError, () => '')
     await update($, updatedAt, () => nowMs)
   } catch (e) {
@@ -267,15 +276,96 @@ async function wake($: EngineInterface, sid: string, probe: boolean): Promise<vo
 
 /** A toast and a system notification for each change: the hub only notifies when no Claude session is open. */
 function announce($: EngineInterface, happened: ReturnType<typeof changes>): void {
-  for (const { row, kind } of happened) {
-    const text = changeText(t, kind, row)
-    try {
-      $.ui.toast(`☁ ${text}`)
-      Promise.resolve($.ui.notify(text, { title: t.notifyTitle })).catch(() => undefined)
-    } catch {
-      // A surface with nowhere to show it: the band still tells.
+  for (const { row, kind } of happened) tell($, changeText(t, kind, row))
+}
+
+function tell($: EngineInterface, text: string): void {
+  try {
+    $.ui.toast(`☁ ${text}`)
+    Promise.resolve($.ui.notify(text, { title: t.notifyTitle })).catch(() => undefined)
+  } catch {
+    // A surface with nowhere to show it: the band still tells.
+  }
+}
+
+/** What the deployCheck command last said per merged session (deployKey), and when it was asked. */
+const deploys = new Map<string, { state: ReturnType<typeof deployResult>['state']; note: string; checkedMs: number }>()
+let checkingDeploys = false
+/** Whether every session was finished at the last refresh; null until the first one, which only seeds it. */
+let wasAllDone: boolean | null = null
+/** When each merged session was first seen not deployed, and the ones already told about. */
+const pendingSince = new Map<string, number>()
+const toldNotDeployed = new Set<string>()
+
+/** A pending or unknown deploy is asked again after this long; deployed or nothing to deploy is final. */
+const DEPLOY_RECHECK_MS = 2 * 60_000
+/** Merged and still not deployed this long: said once (a deploy normally follows a merge within minutes). */
+export const DEPLOY_GRACE_MS = 15 * 60_000
+
+/**
+ * The news of this refresh about deploys: every session finished (said once, when the last one finishes or the last
+ * merged one is deployed), and a merged session still not deployed DEPLOY_GRACE_MS after it was first seen so.
+ */
+function deployNews(list: CloudRow[], nowMs: number): string[] {
+  const out: string[] = []
+  // A merged session the deploy check has not answered for yet is neither finished nor waiting: no verdict this time,
+  // so "all finished" is never said before the check says "not deployed".
+  const undecided = Boolean(settings.deployCheck) && list.some(r => deployCheckable(r) && !deploys.has(deployKey(r)))
+  const done = allDone(list)
+  if (!undecided) {
+    if (wasAllDone === false && done) out.push(t.allDoneNews(allDeployed(list)))
+    wasAllDone = done
+  }
+  for (const r of list) {
+    const key = deployKey(r)
+    if (r.deploy !== 'pending') { pendingSince.delete(key); continue }
+    const since = pendingSince.get(key) ?? nowMs
+    pendingSince.set(key, since)
+    if (nowMs - since >= DEPLOY_GRACE_MS && !toldNotDeployed.has(key)) {
+      toldNotDeployed.add(key)
+      out.push(changeText(t, 'not-deployed', r))
     }
   }
+  return out
+}
+
+/** The deployCheck command line for a row: a .js/.mjs/.cjs file runs with node; the row goes in as flags. */
+export function deployArgv(command: string, r: CloudRow): string[] {
+  const args = ['--repo', r.slug ?? '', '--pr', String(r.pr ?? 0), '--repo-root', r.repoRoot ?? '']
+  return /\.[cm]?js$/i.test(command) ? ['node', command, ...args] : [command, ...args]
+}
+
+/**
+ * Asks the deployCheck command about each merged session not known yet (at most 5 per refresh, one at a time), then
+ * redraws when an answer changed. Never two runs at once; a failure to run is "unknown" and asked again later.
+ */
+async function checkDeploys($: EngineInterface, list: CloudRow[], nowMs: number): Promise<void> {
+  if (checkingDeploys) return
+  const due = list.filter(r => {
+    if (!deployCheckable(r)) return false
+    const k = deploys.get(deployKey(r))
+    return !k || ((k.state === 'pending' || k.state === 'unknown') && nowMs - k.checkedMs >= DEPLOY_RECHECK_MS)
+  }).slice(0, 5)
+  if (!due.length) return
+  checkingDeploys = true
+  let changed = false
+  try {
+    for (const r of due) {
+      let res: ReturnType<typeof deployResult>
+      try {
+        const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd: r.repoRoot, timeoutMs: 60_000 })
+        res = deployResult(run.exitCode, run.stdout)
+      } catch (err) {
+        $.ui.log(`kit-cloud: deploy check did not run: ${String(err)}`, { to: 'debug' })
+        res = { state: 'unknown', note: '' }
+      }
+      if (deploys.get(deployKey(r))?.state !== res.state) changed = true
+      deploys.set(deployKey(r), { ...res, checkedMs: nowMs })
+    }
+  } finally {
+    checkingDeploys = false
+  }
+  if (changed) await refresh($)
 }
 
 function needRepo(): string {
@@ -419,6 +509,13 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
   out.push(settings.notifications
     ? { level: 'PASS', name: 'notifications', detail: d.notifyOn }
     : { level: 'WARN', name: 'notifications', detail: d.notifyOff, fix: d.notifyFix })
+  if (settings.deployCheck) {
+    // A bare command name is looked up on PATH when it runs: only a path is checked here.
+    const isPath = /[\\/]/.test(settings.deployCheck)
+    out.push(!isPath || (await $.fs.exists(settings.deployCheck))
+      ? { level: 'PASS', name: 'deploy check', detail: d.deployOn(settings.deployCheck) }
+      : { level: 'WARN', name: 'deploy check', detail: d.deployMissing(settings.deployCheck), fix: d.deployFix })
+  }
   return out
 }
 
@@ -540,6 +637,10 @@ export const register: Register = (on, options) => {
       idleQueue = ''
       lastQuestions = null
       pending = [] // a new session (or /clear): what the last one could not hand over was its own
+      deploys.clear()
+      wasAllDone = null
+      pendingSince.clear()
+      toldNotDeployed.clear()
       t = await pickLanguage($)
       await $.command.register({ name: 'cloud', description: t.commandDescription, argumentHint: '[all | track <url> [branch] | untrack <id> | nudge <n|id> [text] | questions | reply <n> <text> | watch | unwatch | doctor | help]' })
       scope = await findScope($, e.cwd)
@@ -565,7 +666,9 @@ export const register: Register = (on, options) => {
     if (passed) return mine
     const { Box } = $.ui.resolve(e)
     // The plugins beneath get the rows this part leaves, so the stacked band fits without scrolling.
-    const rest = await next({ ...e, props: { ...e.props, maxRows: Math.max(1, e.props.maxRows - used) } })
+    const left = (n: unknown) => Math.max(1, (Number(n) || 20) - used)
+    const scroll = e.props.scroll ? { ...e.props.scroll, bodyRows: left(e.props.scroll.bodyRows) } : e.props.scroll
+    const rest = await next({ ...e, props: { ...e.props, maxRows: left(e.props.maxRows), scroll } })
     return <Box flexDirection="column">{mine}{rest}</Box>
   })
 }
@@ -576,13 +679,70 @@ function scopeLabel(list: CloudRow[]): string {
   return repos.size === 1 ? [...repos][0]! : ''
 }
 
+/** Sessions the folded band lists as four steps under its header (owner's pick 2026-12-02: option B). */
+const PIPE_ROWS = 4
+
+/**
+ * The rows this plugin's part may take. maxRows is the terminal's height on the main screen, but the slot is capped
+ * at half the terminal (the prompt's rows included) and a taller tree scrolls to its END: the header and the most
+ * urgent session went out of view while finished ones stayed (owner 2026-12-02, #76 still being worked on, the band
+ * showed only #77 and #75 "✓ live"). So: the window's own rows (scroll.bodyRows) when smaller, less one row kept
+ * for the plugins stacked beneath.
+ */
+export function bandBudget(props: { maxRows?: unknown; scroll?: { bodyRows?: unknown } }): number {
+  const max = Number(props.maxRows) || 20
+  const body = Number(props.scroll?.bodyRows) || max
+  return Math.max(1, Math.min(max, body) - 1)
+}
+
+/**
+ * The folded band's session lines: a legend over the steps, then one line per session, most urgent first:
+ * "#72 Personal box   ✓ → ✓ → ◐ to merge → ○   local Claude's turn". What does not fit becomes "n more".
+ * Nothing when the band has no room (it keeps its header).
+ */
+function foldedPipelines(Text: any, Box: any, e: any, list: CloudRow[], cols: number, noteRows: number): { lines: any[]; used: number } {
+  // Under the header and its note: the most urgent sessions first, then the legend, then "n more" (the header
+  // already counts every group, so a session left out is never lost).
+  const room = bandBudget(e.props) - 1 - noteRows
+  if (room < 1 || cols < 40) return { lines: [], used: 0 }
+  const n = Math.min(list.length, PIPE_ROWS)
+  const legend = room >= n + 1 + (list.length > n ? 1 : 0)
+  const fitN = legend ? n : list.length <= room ? list.length : Math.max(1, room - 1)
+  const { shown, hidden: rest } = pipelineRows(list, fitN)
+  const plans = shown.map(r => ({ r, p: pipeline(r, t) }))
+  const stepText = (s: { mark: string; word?: string }) => (s.word ? `${s.mark} ${s.word}` : s.mark)
+  const stepsW = Math.max(...plans.map(({ p }) => [...p.steps.map(stepText).join(' → ')].length), [...t.stepsLegend].length)
+  const turnW = Math.max(0, ...plans.map(({ p }) => (p.turn ? [...t.turn[p.turn]].length : 0)))
+  // The narrowest line (number, an 8-column title, the steps) must fit, else Ink wraps it and the band outgrows maxRows.
+  if (cols < 3 + 6 + 8 + 2 + stepsW) return { lines: [], used: 0 }
+  const withTurn = cols - (3 + 6 + 8 + 2 + stepsW + 3 + turnW) >= 0
+  const titleW = Math.max(8, Math.min(30, cols - 3 - 6 - 2 - stepsW - (withTurn && turnW ? 3 + turnW : 0) - 1))
+  const lines: any[] = legend ? [<Text key="pipe-legend" color="subtle">{`   ${' '.repeat(6 + titleW + 2)}${t.stepsLegend}`}</Text>] : []
+  for (const { r, p } of plans) {
+    const num = r.pr ? `#${r.pr}` : ''
+    lines.push(
+      <Box key={`pipe-${r.id}`}>
+        <Text color="subtle">{`   ${num.padEnd(6)}`}</Text>
+        <Text>{`${fit(shortTitle(r.title, r.repo), titleW)}  `}</Text>
+        {p.steps.flatMap((s, i) => [
+          i ? <Text key={`a${i}`} color="subtle">{' → '}</Text> : null,
+          <Text key={`s${i}`} color={s.color} bold={s.color === 'warning'}>{stepText(s)}</Text>,
+        ])}
+        {withTurn && p.turn ? <Text color={p.turn === 'cloud' ? 'inactive' : 'warning'} bold>{`   ${t.turn[p.turn]}`}</Text> : null}
+      </Box>,
+    )
+  }
+  if (rest && lines.length < room) lines.push(<Text key="pipe-more" color="subtle">{`   ${t.morePipelines(rest)}`}</Text>)
+  return { lines, used: lines.length }
+}
+
 /** Lines of the open band under its header, kept under half a short terminal. */
 const BAND_LINES = 10
 
 /** The open band's lines under its header and note, in the rows Claude Code gives the band; none while folded. */
 async function openPlan($: EngineInterface, e: any, list: CloudRow[], noteRows: number): Promise<BandLine[]> {
   if (!(await read($, expanded))) return []
-  const room = Math.min(BAND_LINES, Math.max(2, (Number(e.props.maxRows) || 20) - 1 - noteRows))
+  const room = Math.min(BAND_LINES, Math.max(2, bandBudget(e.props) - 1 - noteRows))
   return bandPlan(list, room)
 }
 
@@ -616,7 +776,7 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
         {where ? <Text key="where" color="inactive">{` · ${fit(where, 24).trim()}`}</Text> : null}
         {parts.flatMap((p, i) => {
           const lead = isOpen ? (i ? ' · ' : '   ') : (i ? '   ' : '  ')
-          const color = p.strong ? 'claude' : isOpen ? 'subtle' : 'inactive'
+          const color = p.color ?? (p.strong ? 'claude' : isOpen ? 'subtle' : 'inactive')
           return [
             <Text key={`lead-${i}`} color={p.group && !isOpen ? GROUP_COLOR[p.group] : 'subtle'}>{lead}{fits.dots && p.group && !isOpen ? `${groupDot(p.group)} ` : ''}</Text>,
             <Text key={`part-${i}`} color={color} bold={p.strong}>{p.text}</Text>,
@@ -626,7 +786,10 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
       </Button>
     </Box>
   )
-  if (!isOpen) return { tree: <Box flexDirection="column">{head}{noteTree}</Box>, used: 1 + noteRows }
+  if (!isOpen) {
+    const pipe = foldedPipelines(Text, Box, e, list, cols, noteRows)
+    return { tree: <Box flexDirection="column">{head}{noteTree}{pipe.lines}</Box>, used: 1 + noteRows + pipe.used }
+  }
 
   const plan = await openPlan($, e, list, noteRows)
   // Columns: the repo (and account) only when the sessions span several; the task takes the width left.
@@ -658,7 +821,7 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
         <Text color={m.color} bold>{`${m.mark} `}</Text>
         {ctxW ? <Text color="subtle">{`${fit(ctx, ctxW)} `}</Text> : null}
         <Text>{`${fit(withRepo ? r.title : shortTitle(r.title, r.repo), titleW)} `}</Text>
-        <Text color={l.key === 'needs' ? 'claude' : 'inactive'}>{`${fit(r.detail, detailW)} `}</Text>
+        <Text color={l.key === 'needs' ? 'claude' : l.key === 'deploy' || l.key === 'merge' ? 'warning' : 'inactive'}>{`${fit(r.detail, detailW)} `}</Text>
         {showAge ? <Text color="subtle">{`${agoText(r.startedEpoch, nowEpoch).padStart(5)}  `}</Text> : null}
         {r.url ? <Link href={r.url}>{t.openLink}</Link> : null}
       </Box>

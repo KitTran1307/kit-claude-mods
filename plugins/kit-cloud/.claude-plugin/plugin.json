@@ -1,7 +1,7 @@
 {
   "name": "kit-cloud",
   "displayName": "Kit Cloud",
-  "version": "2.9.0",
+  "version": "2.12.0",
   "description": "See your Claude Code cloud sessions above the prompt: working, asking, PR open, CI failed or silent, with a link to each. The band for kit-cloud-pilot, which tracks them.",
   "author": {
     "name": "Kit Tran",
@@ -77,6 +77,12 @@
         "en",
         "vi"
       ]
+    },
+    "deployCheck": {
+      "type": "string",
+      "title": "Deploy check",
+      "description": "Optional. A command (a .js/.mjs file runs with node) that says whether a merged cloud session is deployed: it gets --repo owner/name --pr <n> --repo-root <path> and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy (anything else: cannot tell). Set, the band shows merged sessions not deployed yet, tells you when one stays undeployed 15 min, and says \"All done · deployed\" when everything is. Empty: no deploy is checked.",
+      "default": ""
     }
   },
   "dependencies": [

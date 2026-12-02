@@ -1,5 +1,59 @@
 # Changelog
 
+## kit-cloud 2.12.0
+
+- **A draft PR, or one the cloud session is still working on, no longer reads "to merge, local Claude's turn".** With
+  kit-cloud-pilot 1.12.0 (installed with it) each open PR says whether it is a draft and whether it was found ready. A
+  draft or a PR not found ready shows `● working → ✓ → ○ → ○   cloud at work`.
+- **A PR left ready but unmerged is local Claude's to merge, and the header says so.** When the cloud session ends
+  without merging its ready PR (its merge was refused, or it stopped blocked), kit-cloud-pilot sends `ready-to-merge`;
+  the session line reads `✓ → ✓ → ◐ to merge → ○   local Claude's turn` and the header `1 to merge` instead of
+  "Nothing needs you". With an older kit-cloud-pilot the open PR shows as before.
+
+## kit-cloud 2.11.2
+
+- **The band fits the window it is really given, so unfinished work stays in view.** On the main screen the band's
+  window can be shorter than the rows Claude Code offers, and a taller band scrolled to its end: the header and the
+  session still running went out of view, and only finished sessions ("✓ live") were left. The band now sizes itself
+  to that window, leaves a row for the bands beneath, and lists the most urgent session first, dropping the legend
+  before any session.
+- An open PR now shows the cloud step as running and "cloud at work": the cloud session merges its own PR at the end
+  and often keeps pushing after opening it.
+
+## kit-cloud 2.11.1
+
+- In a narrow terminal, or when the band has room for only one line, the four-step lines are left out instead of
+  wrapping and pushing the band past its height.
+- A session in a state this version does not know shows "–" for the cloud step (cannot tell), not "✕" (failed).
+
+## kit-cloud 2.11.0
+
+- **Each cloud session shows where its work stands, in four steps: Cloud → PR → Merge → Live.** Under the band's
+  header, each session gets one line, most urgent first, such as `#72 Personal box   ✓ → ✓ → ◐ to merge → ○
+  local Claude's turn`. It shows whether the cloud is still working, whether a PR waits to be merged, whether merged
+  work is live (with `deployCheck`), and whose move it is: yours, local Claude's, or the cloud's. Up to four sessions
+  show; the rest are counted, and "Show ›" still opens the full list with links.
+
+## kit-cloud 2.10.2
+
+- `deployCheck` reads exit 10 as "not deployed yet" (was 1), so a missing or crashing check script, which exits 1,
+  is "cannot tell" and never "not deployed". "All finished" is no longer said while a merged session waits for its
+  first deploy check, and a slow refresh can no longer repeat it.
+
+## kit-cloud 2.10.1
+
+- **Claude may now deploy merged work when your own rules say so.** The message that hands Claude the news of a
+  merge used to forbid any deploy, so a merged cloud session whose work nobody deployed stayed undeployed. It now
+  leaves deploys to your standing rules (for example: ship merged work the cloud session did not deploy).
+
+## kit-cloud 2.10.0
+
+- **The band tells you when everything is done, and when merged work is not live yet.** When every cloud session this
+  Claude session started has finished, the band says `✓ All finished` and you get one message. With the new
+  `deployCheck` option (a command of yours that tells whether a merge is deployed), a merged session that is not
+  deployed yet gets its own group, `↑ 1 not deployed`, you are told once if it stays that way for 15 minutes, and the
+  band says `✓ All done · deployed` once everything is live. Without the option nothing changes in how deploys work.
+
 ## kit-cloud 2.9.0, kit-cloud-pilot 1.11.0, kit-graphite 1.3.1, kit-pet 1.0.1, kit-safety 1.0.1, kit-todos 1.7.1, kit-turn 1.0.2, quota-coach 1.0.1
 
 - **kit-cloud 2.9.0: the band shows only the cloud sessions this Claude session started.** Before, it showed every
