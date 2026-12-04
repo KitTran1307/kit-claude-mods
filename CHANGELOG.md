@@ -1,5 +1,16 @@
 # Changelog
 
+## kit-cloud 2.15.0
+
+- **A wake says what is to do, and says it once.** The message Claude gets when a cloud session has news now opens with
+  a "To do:" line listing only what needs an action (answer a question, review a merge, a stalled session...), or
+  "nothing, information only". Each event carries a short `todo` hint, and a track's repo, link and title
+  (cut to 100 characters) are sent once in `tracks` instead of on every event.
+- Repeated events of the same kind on the same track collapse into the newest, with `times` and `first_at`.
+- A question is never cut any more (the hub caps it at 2000 characters); other GitHub text stays cut at 1500.
+- Measured on 312 real wakes, 42% ended with "nothing to do".
+- Installs kit-cloud-pilot 1.15.0.
+
 ## kit-cloud 2.14.0
 
 - **A cloud session's question is local Claude's to answer, not yours.** The local Claude session answers a cloud
