@@ -84,9 +84,6 @@ Every plugin has options (which surfaces to draw on, where the to-do file lives,
 | Plugin | Network |
 | --- | --- |
 | kit-todos | None. Reads and writes your to-do file, reads your memory index. |
-| quota-coach | None. Reads this session's usage figures and today's local transcripts; keeps per-day totals on this computer for 14 days. |
-| kit-graphite | None. Draws the theme; remembers only your on/off choice. |
-| kit-status | None. Reads the session's events and last reply in memory and puts a dot at the start of the session's name. Nothing stored. |
 | kit-turn | None. Reads this session's tool calls and runs read-only git in your folder. |
 | kit-agents | None. Reads this session's live subagent list. |
 | kit-notify | None. Reads the prompt box and Claude Code's own events on this computer; writes nothing; plays its sound with the system's own player. |
