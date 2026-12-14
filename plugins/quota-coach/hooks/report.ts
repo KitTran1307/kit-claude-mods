@@ -142,13 +142,6 @@ export function transcriptParser(id: string, from: number, to: number): Transcri
   return { feed, result: () => ({ id, title: custom || auto, entries: [...byReply.values(), ...loose] }) }
 }
 
-/** One transcript read whole. */
-export function parseTranscript(id: string, text: string, from: number, to: number): TranscriptUse {
-  const parser = transcriptParser(id, from, to)
-  parser.feed(text)
-  return parser.result()
-}
-
 // ---------- the report ----------
 const biggestKey = (m: Partial<Record<Tier, number>>): Tier | null => {
   let best: Tier | null = null

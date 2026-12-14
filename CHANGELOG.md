@@ -1,5 +1,17 @@
 # Changelog
 
+## kit-cloud 2.15.1, kit-agents 1.0.1, kit-graphite 1.3.2, kit-notify 1.0.1, kit-safety 2.0.0, kit-status 1.0.1, kit-todos 1.7.2, kit-turn 1.0.3, quota-coach 1.0.2
+
+- **Removed:** the usage-bar, kit-pet and kit-themes plugins are retired from the marketplace (Quota Coach and Graphite stay). If you installed them, uninstall with `/plugin uninstall <name>`.
+- **kit-safety 2.0.0 is a rewrite:** one small PreToolUse guard that denies git commands that lose work (`stash`, `reset --hard`, `clean`, `checkout .`, `commit -a`, `add -A`, `--amend`, force push), reading secret files, edits to existing `checks/` files, recursive delete of account folders, home or root, and dropping data. The snapshot vault, `/safety restore`, the confirmation band and secret masking are removed; the options are gone (lists live in `config.json`).
+- The other plugins above carry only internal clean-up (unused code and the test suites removed); behaviour is unchanged.
+- kit-cloud: unchanged apart from the same clean-up.
+
+- **"All finished" now means finished.** With a deploy check set, a merged session whose deploy is not confirmed yet
+  (the check has not answered, or cannot tell) waits in the deploy group, `↑ n awaiting deploy`, with "deploy not
+  confirmed" on its row, instead of counting as finished. The band says `✓ All finished` only when no merge waits for
+  its deploy.
+
 ## kit-cloud 2.15.0
 
 - **A wake says what is to do, and says it once.** The message Claude gets when a cloud session has news now opens with

@@ -29,7 +29,8 @@ export type CloudRow = {
   deploy?: DeployState
 }
 
-export type DeployState = 'pending' | 'deployed' | 'none'
+/** 'unknown': merged, and the deploy check has not answered yet or could not tell: never shown as finished. */
+export type DeployState = 'pending' | 'deployed' | 'none' | 'unknown'
 
 declare module 'claude-code' {
   interface PluginState {

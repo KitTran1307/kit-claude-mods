@@ -15,7 +15,7 @@ export const CLOCK_TICK_MS = 15_000
 export const MAX_STEPS = 60
 
 export const COLORS = {
-  // Text colors hold 7:1 on the backgrounds scripts/contrast.mjs lists (dark terminals; white and cream for the light surfaces).
+  // Text colors hold 7:1 on the backgrounds (dark terminals; white and cream for the light surfaces).
   dark: { accent: '#efa890', ok: '#aebe98', bad: '#f1a59e', warn: '#e0b06a', add: '#9ece6a', del: '#f2a4b2' },
   light: { accent: '#893214', ok: '#3e5428', bad: '#982016', warn: '#714406', add: '#225a24', del: '#972019' },
 }

@@ -33,12 +33,8 @@ export type Strings = {
   turn: { local: string; you: string; cloud: string }
   morePipelines: (n: number) => string
   // Summary parts
-  sumAsking: (n: number) => string
   sumWorking: (n: number) => string
-  sumPr: (n: number, failing: number) => string
-  sumSilent: (n: number) => string
   sumFinished: (n: number) => string
-  sumUntracked: (n: number) => string
   // State words
   word: Record<CloudState, string>
   // Notes
@@ -168,24 +164,20 @@ const en: Strings = {
   needsYou: n => `${n} need${n === 1 ? 's' : ''} you`,
   nothingNeedsYou: 'Nothing needs you',
   inReview: n => `${n} in review`,
-  group: { needs: 'Needs you', answer: 'Asking, local Claude answers', merge: 'Ready, local Claude merges', deploy: 'Merged, not deployed', running: 'Working', review: 'In review', finished: 'Finished' },
-  toDeploy: n => `${n} not deployed`,
+  group: { needs: 'Needs you', answer: 'Asking, local Claude answers', merge: 'Ready, local Claude merges', deploy: 'Merged, awaiting deploy', running: 'Working', review: 'In review', finished: 'Finished' },
+  toDeploy: n => `${n} awaiting deploy`,
   toMerge: n => `${n} to merge`,
   toAnswer: n => `${n} to answer`,
   allFinished: '✓ All finished',
   allDeployed: '✓ All done · deployed',
-  deployWord: { pending: 'not deployed', deployed: 'deployed', none: 'nothing to deploy' },
+  deployWord: { pending: 'not deployed', deployed: 'deployed', none: 'nothing to deploy', unknown: 'deploy not confirmed' },
   allDoneNews: deployed => (deployed ? 'every cloud session of this session is done and deployed' : 'every cloud session of this session is finished'),
   stepsLegend: 'Cloud → PR → Merge → Live',
   step: { waitMerge: 'to merge', waitDeploy: 'to deploy', live: 'live', noDeploy: 'no deploy', working: 'working' },
   turn: { local: "local Claude's turn", you: 'needs you', cloud: 'cloud at work' },
   morePipelines: n => `… ${n} more: Show ›`,
-  sumAsking: n => `${n} asking`,
   sumWorking: n => `${n} working`,
-  sumPr: (n, failing) => `${n} with PR` + (failing ? ` (${failing} CI failed)` : ''),
-  sumSilent: n => `${n} silent`,
   sumFinished: n => `${n} finished`,
-  sumUntracked: n => `${n} untracked`,
   word: { working: 'working', pr: 'PR open', question: 'asking', silent: 'silent', done: 'merged', closed: 'closed', ended: 'ended', untracked: 'untracked' },
   pilotNotPolled: 'cloud-pilot has not polled yet',
   pilotStopped: m => `cloud-pilot stopped ${m}m ago (status may be old)`,
@@ -314,24 +306,20 @@ const vi: Strings = {
   needsYou: n => `${n} cần bạn`,
   nothingNeedsYou: 'Không có gì cần bạn',
   inReview: n => `${n} chờ duyệt`,
-  group: { needs: 'Cần bạn', answer: 'Cloud hỏi, Claude local trả lời', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chưa deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
-  toDeploy: n => `${n} chưa deploy`,
+  group: { needs: 'Cần bạn', answer: 'Cloud hỏi, Claude local trả lời', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chờ deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
+  toDeploy: n => `${n} chờ deploy`,
   toMerge: n => `${n} chờ gộp`,
   toAnswer: n => `${n} chờ trả lời`,
   allFinished: '✓ Tất cả đã xong',
   allDeployed: '✓ Xong hết · đã deploy',
-  deployWord: { pending: 'chưa deploy', deployed: 'đã deploy', none: 'không cần deploy' },
+  deployWord: { pending: 'chưa deploy', deployed: 'đã deploy', none: 'không cần deploy', unknown: 'chưa xác nhận deploy' },
   allDoneNews: deployed => (deployed ? 'mọi phiên cloud của phiên này đã xong và đã deploy' : 'mọi phiên cloud của phiên này đã xong'),
   stepsLegend: 'Cloud → PR → Gộp → Live',
   step: { waitMerge: 'chờ gộp', waitDeploy: 'chờ deploy', live: 'live', noDeploy: 'không cần deploy', working: 'đang làm' },
   turn: { local: 'Claude local cần làm', you: 'Cần bạn', cloud: 'cloud đang làm' },
   morePipelines: n => `… còn ${n} việc: Xem ›`,
-  sumAsking: n => `${n} đang hỏi bạn`,
   sumWorking: n => `${n} đang làm`,
-  sumPr: (n, failing) => `${n} có PR` + (failing ? ` (${failing} CI lỗi)` : ''),
-  sumSilent: n => `${n} im lặng`,
   sumFinished: n => `${n} đã xong`,
-  sumUntracked: n => `${n} chưa theo dõi`,
   word: { working: 'đang làm', pr: 'có PR', question: 'đang hỏi bạn', silent: 'im lặng', done: 'đã gộp', closed: 'đã đóng', ended: 'đã dừng', untracked: 'chưa theo dõi' },
   pilotNotPolled: 'cloud-pilot chưa kiểm tra lần nào',
   pilotStopped: m => `cloud-pilot đã dừng ${m} phút trước (trạng thái có thể cũ)`,

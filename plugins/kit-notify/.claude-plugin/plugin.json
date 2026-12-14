@@ -1,7 +1,7 @@
 {
   "name": "kit-notify",
   "displayName": "Notify",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A sound and a system notification when Claude finishes or needs you, a queue for prompts you type while Claude works (sent one at a time, with a remove button each), and a \"while you were away\" card when you come back. English and Vietnamese.",
   "author": {
     "name": "Kit Tran",

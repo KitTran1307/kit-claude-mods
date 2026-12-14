@@ -104,7 +104,7 @@ export const register: Register = on => {
       shells.set(taskIdOf(out) ?? `unknown-${at}`, at)
       return out
     }
-    if (e.tool === 'mcp__ccd_turn__wrap_up' && typeof (e as { ask?: unknown }).ask === 'string') asked = true
+    if ((e as { tool: string }).tool === 'mcp__ccd_turn__wrap_up' && typeof (e as { ask?: unknown }).ask === 'string') asked = true
     return next(e)
   })
 

@@ -89,7 +89,6 @@ const vi: Strings = {
 }
 
 export const TABLES: Record<Lang, Strings> = { en, vi }
-export const EN = en
 export const stringsFor = (lang: Lang): Strings => TABLES[lang]
 
 /** Claude Code's own `language` setting ("Vietnamese", "vi", "Tiếng Việt", "vi-VN") as a UI language; anything else is English. */

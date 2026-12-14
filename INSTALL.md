@@ -2,8 +2,8 @@
 
 These steps are written for Claude Code to follow when a person asks it to install one or more of these plugins.
 A person can follow them too. Install only the plugins the person asked for; if they said "all", that is
-`kit-cloud`, `usage-bar`, `kit-todos`, `kit-graphite`, `kit-themes`, `kit-turn`, `kit-agents`, `quota-coach`,
-`kit-notify`, `kit-pet`, `kit-safety` and `kit-status`.
+`kit-cloud`, `kit-todos`, `kit-graphite`, `kit-turn`, `kit-agents`, `quota-coach`,
+`kit-notify`, `kit-safety` and `kit-status`.
 
 ## 0. Let the person choose
 
@@ -12,24 +12,17 @@ pick several (in Claude Code, a multiple-choice question with several answers al
 
 - **kit-cloud**: your cloud sessions above the prompt, with a notification when one needs you. Needs Node 18+ and a
   signed-in GitHub CLI (`gh`); installs kit-cloud-pilot with it.
-- **usage-bar** (Usage Bar): your 5-hour and weekly limits, context and model at a glance, also in the desktop app.
-  Needs nothing.
 - **kit-todos**: your project's to-dos above the prompt, and tasks Claude suggests for you to approve. Needs nothing; Claude's suggestions need Node 18+.
 - **kit-turn** (Turn Card): a plain-language summary at the end of every turn (files changed, tests, time, unpushed commits). Needs Claude Code 2.1.330 or later; uses git when the folder is a repository.
 - **kit-agents** (Agent Board): one card per running subagent with model, step, context and time. Needs Claude Code 2.1.330 or later.
 - **kit-graphite**: a graphite theme for the desktop and mobile apps (the terminal keeps its look). Needs Claude
   Code 2.1.326 or later.
-- **kit-pet** (Pet): a small pixel pet above the prompt that works, cheers or droops with what Claude does, grows
-  as you finish turns and congratulates you on a few milestones. Needs nothing.
-- **kit-themes** (Themes): Paper, High Contrast and Night themes for the desktop and mobile apps. Needs Claude Code
-  2.1.323 or later.
 - **quota-coach** (Quota Coach): what is using your plan's limits and what to do about it: tips, a cost card, a
   pre-send estimate and a daily report. Needs nothing.
 - **kit-notify** (Notify): a sound and a notification when Claude finishes or needs you, and a queue for prompts typed
   while it works. Needs nothing.
-- **kit-safety** (Safety Net): a snapshot before risky commands (`rm -rf`, force push, `git reset --hard`, overwriting
-  a `.env`), a plain-language question, `/safety restore`, and API keys masked in tool output. Needs nothing; Node 18+
-  also saves binary files.
+- **kit-safety** (Safety Net): one small hook that denies commands that lose work (`git stash`, `reset --hard`, force push,
+  `add -A`, ...), reading secret files, and deleting your Claude account folders. Needs Node 18+.
 - **kit-status** (Status Dot): a colored dot on each session in the desktop app's sidebar. Only does something in the
   desktop app.
 
@@ -86,20 +79,18 @@ Run these yourself (shell commands), and report what they printed:
 Slash commands typed in a session are the person's to run, not yours: do not claim you ran them. Tell the person to
 start a new session (or type `/reload-plugins`) and try `/todo` and `/cloud` there.
 
-- usage-bar: it appears above the prompt in the person's next session, in the desktop app always and in the
-  terminal unless they already have a status line set up there (its `surfaces` option changes that).
 
 ## 4. Tell the person
 
 One short message: what was installed, what each one shows and where, the one command to try for each (`/todo`,
 `/cloud`), anything still missing (for kit-cloud), and that options live in `/config`. If kit-cloud was installed,
 say that it calls the GitHub API through their `gh` login and by default watches each GitHub repo they open Claude
-Code in for `claude/*` branches (`autoWatch` in `/config` turns that off); usage-bar and kit-todos use no network.
+Code in for `claude/*` branches (`autoWatch` in `/config` turns that off); kit-todos uses no network.
 
 ## Notes
 
 - Options are per plugin; see each plugin's README for the list and the `pluginConfigs` form for settings.json.
-- usage-bar and kit-todos use no network. kit-cloud calls the GitHub API through kit-cloud-pilot and the person's
+- kit-todos uses no network. kit-cloud calls the GitHub API through kit-cloud-pilot and the person's
   own `gh` login, and nothing else; no plugin sends data to any other service. See SECURITY.md.
 - To remove one: `/plugin uninstall <plugin>` (kit-cloud-pilot: also `cloud-pilot stop` and delete
   `~/.claude/cloud-pilot`).

@@ -12,8 +12,8 @@ export const LABEL_MAX = 200
 
 export type Palette = { accent: string; running: string; waiting: string; starting: string; border: string; warn: string }
 export const COLORS: { dark: Palette; light: Palette } = {
-  // Terminal: dark background. Desktop, VS Code and mobile: light. Text colors hold 7:1 on the backgrounds scripts/contrast.mjs
-  // lists (the border is not text).
+  // Terminal: dark background. Desktop, VS Code and mobile: light. Text colors hold 7:1 on dark terminals and on white and cream
+  // light surfaces (the border is not text).
   dark: { accent: '#efa890', running: '#9ece6a', waiting: '#efa890', starting: '#e0b06a', border: '#565f89', warn: '#f2a4b2' },
   light: { accent: '#893214', running: '#215a24', waiting: '#853413', starting: '#714406', border: '#94a3b8', warn: '#9c1818' },
 }

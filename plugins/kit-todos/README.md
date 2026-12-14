@@ -7,8 +7,6 @@ JSON file you control, shared by every project and every Claude Code surface on 
 a `/todo` command, a pane with the whole list, a task count in the status line, and the project's latest memory.
 Claude can also suggest follow-up tasks for you to add or dismiss, and the whole interface can be in Vietnamese.
 
-![The kit-todos band above the prompt in the Claude Code CLI](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/terminal-bands.png)
-
 `/todo` (or **Open list**) opens the whole list beside the conversation:
 
 ![The to-do pane: every open task with Do it now, Draft and Done](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/todo-pane.png)

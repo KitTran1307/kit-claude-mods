@@ -1,0 +1,18 @@
+{
+  "name": "kit-claude-mods",
+  "private": true,
+  "description": "Dev tooling only (typecheck); the plugins themselves have no dependencies",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "check": "node scripts/typecheck.mjs && node scripts/plugins.mjs validate && node scripts/private.mjs release/check-pins.mjs . && npm run core",
+    "core": "node --test checks/guard.test.mjs",
+    "smoke": "node checks/smoke.mjs",
+    "verify:changed": "npm run check",
+    "ship": "node scripts/private.mjs release/release.mjs check --repo ."
+  },
+  "devDependencies": {
+    "typescript": "~7.1.1-rc"
+  }
+}

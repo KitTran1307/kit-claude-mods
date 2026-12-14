@@ -6,7 +6,7 @@ body:
     id: plugin
     attributes:
       label: Plugin
-      options: [usage-bar, kit-cloud, kit-todos, kit-turn, kit-agents, kit-safety, kit-notify, quota-coach, kit-pet, kit-status, kit-graphite, kit-themes, a new mod, not sure]
+      options: [kit-cloud, kit-todos, kit-turn, kit-agents, kit-safety, kit-notify, quota-coach, kit-status, kit-graphite, a new mod, not sure]
     validations:
       required: true
   - type: textarea

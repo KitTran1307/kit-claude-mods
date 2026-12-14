@@ -3,10 +3,6 @@
 See your Claude Code **cloud sessions** right above the prompt, in the CLI and in the desktop app: which are working,
 which ask you something, which opened a PR, whose CI failed and which went silent, with a link to each.
 
-The band (top line), here with usage-bar and kit-todos under it, in the Claude Code CLI:
-
-![The kit-cloud band above the prompt](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/terminal-bands.png)
-
 Click the band to open it: the sessions hang under it as a tree, grouped by what needs you (Needs you, Asking (local Claude
 answers), Working, In review, Finished), each with its status, age and an **Open ↗** link. Or type `/cloud`:
 
@@ -34,7 +30,7 @@ account to reconnect, and no further cloud session starts on it until then. **Vi
   Without them the plugin stays quiet; `/cloud doctor` says what is missing.
 - The repo's `origin` remote on GitHub. Cloud sessions push to `claude/...` branches there.
 
-**Network:** unlike usage-bar and kit-todos, this plugin uses the network. kit-cloud-pilot uses the GitHub API
+**Network:** unlike kit-todos, this plugin uses the network. kit-cloud-pilot uses the GitHub API
 through your own `gh` login, and nothing else. By default (`autoWatch`), it watches each GitHub repository you open
 Claude Code in for new `claude/*` branches. Set `autoWatch` to `false` in `/config` to follow only the sessions you
 track yourself.
@@ -96,7 +92,7 @@ Set them in `/config` (the plugin's rows), or in `~/.claude/settings.json` under
 | `notifyInSession` | `true` | While a Claude session **is** open, show a message and a notification when a cloud session starts asking a question (local Claude answers it, and asks you only when it must), opens a PR, fails CI, goes silent or finishes. Nothing is replayed when a session starts or reloads. |
 | `wakeSession` | `true` | Hand Claude in this session the news of the cloud sessions it started (a question, a PR, a merge, a CI failure, silence, nothing pushed 20 minutes after the start) as a message from kit-cloud, once Claude is idle. The message opens with a "To do:" line (only what needs an action, or "nothing, information only"), then the events as JSON: each track's repo, branch, link and title once in `tracks`, repeats of one kind on one track collapsed into the newest (`times`, `first_at`), a question never cut. Branches found by watching are not sent: they were not started here. Off: Claude hears only while it runs `cloud-pilot wait`. Needs kit-cloud-pilot 1.4.0 or later (older versions: nothing is sent). |
 | `language` | `auto` | `auto`: follow Claude Code's own `language` setting (Vietnamese when it is set to Vietnamese, English otherwise) · `en` · `vi`. Read when a session starts. |
-| `deployCheck` | empty | Optional: a command that tells whether a merged cloud session is deployed (a `.js`/`.mjs` file runs with node). It gets `--repo owner/name --pr <n> --repo-root <path>` and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy; any other exit means it cannot tell. Set, merged sessions not deployed yet get their own group (`↑ 1 not deployed`), you are told once when one stays undeployed for 15 minutes, and the band says `✓ All done · deployed` when everything is. A `merged` event whose check already says deployed (or nothing to deploy) is not handed to Claude: nothing is left to do. Empty: nothing is checked and the band says `✓ All finished` once every session ended. |
+| `deployCheck` | empty | Optional: a command that tells whether a merged cloud session is deployed (a `.js`/`.mjs` file runs with node). It gets `--repo owner/name --pr <n> --repo-root <path>` and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy; any other exit means it cannot tell. Set, merged sessions not deployed yet, or whose deploy the check has not confirmed (no answer yet, or it cannot tell), get their own group (`↑ 1 awaiting deploy`) and the band never says `✓ All finished` while one is there; you are told once when one stays undeployed for 15 minutes, and the band says `✓ All done · deployed` when everything is. A `merged` event whose check already says deployed (or nothing to deploy) is not handed to Claude: nothing is left to do. Empty: nothing is checked and the band says `✓ All finished` once every session ended. |
 | `deleteMergedBranches` | `false` | Delete a `claude/*` branch you tracked with `/cloud track` after its PR merges, only while it still points at the merged commit. Branches found by watching (maybe a teammate's) are never deleted. Applies to tracks registered after you change it. |
 
 The "account" is the Claude config folder: `~/.claude` is `default`, `~/.claude-work` (via `CLAUDE_CONFIG_DIR`) is

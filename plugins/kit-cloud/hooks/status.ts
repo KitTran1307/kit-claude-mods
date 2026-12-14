@@ -79,27 +79,38 @@ export function deployResult(exitCode: number | null | undefined, stdout: string
  * that very merge). Every other event, and a merge not known to be live, still wakes.
  */
 export function wakeWorthy(events: unknown[], deployOf: (trackId: string) => DeployState | 'unknown' | undefined): unknown[] {
-  return events.filter(e => {
+  const kept = events.filter(e => {
     const o = (e ?? {}) as { kind?: unknown; trackId?: unknown }
     if (o.kind !== 'merged' || typeof o.trackId !== 'string') return true
     const s = deployOf(o.trackId)
     return !(s === 'deployed' || s === 'none')
   })
+  // A live merge dropped and only information left (its own "pr-opened"): nobody is woken for "To do: nothing"
+  // (PTH #116, 2026-12-06: a pr-opened + merged batch, already live, still woke the session with nothing to do).
+  if (kept.length < events.length && kept.every(e => todoHint(asObj(e)) === 'info')) return []
+  return kept
 }
 
 /** The cache key of a row's deploy check: a new PR on the same track is checked again. */
 export const deployKey = (r: CloudRow): string => `${r.id}#${r.pr ?? 0}`
 
-/** The rows with what is known of their deploy, the state's word added to the detail ("merged #3 · not deployed"). */
-export function withDeploy(rows: CloudRow[], known: Map<string, { state: DeployState | 'unknown' }>, t: Strings = EN): CloudRow[] {
+/**
+ * The rows with what is known of their deploy, the state's word added to the detail ("merged #3 · not deployed").
+ * `checking` (a deploy check is set): a merged row the check has not answered, or could not tell, is 'unknown' and waits
+ * in the deploy group, so the band never says "all finished" while a deploy is unconfirmed (owner 2026-12-08: "khi hiện
+ * xong hết nghĩa là tất cả cloud đã xong", PTH #130 showed "Tất cả đã xong" two minutes after its merge, not yet live).
+ */
+export function withDeploy(rows: CloudRow[], known: Map<string, { state: DeployState }>, t: Strings = EN, checking = true): CloudRow[] {
   return rows.map(r => {
-    const k = deployCheckable(r) ? known.get(deployKey(r)) : undefined
-    if (!k || k.state === 'unknown') return r
-    return { ...r, deploy: k.state, detail: `${r.detail} · ${t.deployWord[k.state]}` }
+    if (!deployCheckable(r)) return r
+    const k = known.get(deployKey(r))
+    if (!k && !checking) return r
+    const state: DeployState = k?.state ?? 'unknown'
+    return { ...r, deploy: state, detail: `${r.detail} · ${t.deployWord[state]}` }
   })
 }
 
-/** Every session finished (merged, closed or ended), none merged and waiting for a deploy; false for none at all. */
+/** Every session finished (merged, closed or ended), none merged and waiting for a deploy or its confirmation; false for none at all. */
 export function allDone(rows: CloudRow[]): boolean {
   return rows.length > 0 && rows.every(r => groupOf(r) === 'finished')
 }
@@ -332,20 +343,6 @@ export function waiterNote(rows: HubRow[], sessionId: string, waiting: string[] 
   return t.noWaiter(owned, Number(queued?.[sessionId]) || 0)
 }
 
-export function summary(rows: CloudRow[], t: Strings = EN): Array<{ text: string; color: string }> {
-  const n = (s: CloudState) => rows.filter(r => r.state === s).length
-  const failing = rows.filter(r => r.state === 'pr' && /CI failed/.test(r.detail)).length
-  const parts: Array<{ text: string; color: string }> = []
-  if (n('question')) parts.push({ text: t.sumAsking(n('question')), color: 'warning' })
-  if (n('working')) parts.push({ text: t.sumWorking(n('working')), color: 'success' })
-  if (n('pr')) parts.push({ text: t.sumPr(n('pr'), failing), color: failing ? 'error' : 'warning' })
-  if (n('silent')) parts.push({ text: t.sumSilent(n('silent')), color: 'error' })
-  const ended = n('done') + n('closed') + n('ended')
-  if (ended) parts.push({ text: t.sumFinished(ended), color: 'inactive' })
-  if (n('untracked')) parts.push({ text: t.sumUntracked(n('untracked')), color: 'inactive' })
-  return parts
-}
-
 /** The band's groups, most urgent first: what needs the person, what runs, what waits for review, what ended. */
 export type GroupKey = 'needs' | 'answer' | 'merge' | 'deploy' | 'running' | 'review' | 'finished'
 export const GROUP_ORDER: GroupKey[] = ['needs', 'answer', 'merge', 'deploy', 'running', 'review', 'finished']
@@ -363,7 +360,7 @@ export function groupOf(r: CloudRow): GroupKey {
   if (r.state === 'question') return 'answer'
   if (r.state === 'silent' || (r.state === 'pr' && /CI failed/i.test(r.detail))) return 'needs'
   if (readyToMerge(r)) return 'merge'
-  if (r.state === 'done' && r.deploy === 'pending') return 'deploy'
+  if (r.state === 'done' && (r.deploy === 'pending' || r.deploy === 'unknown')) return 'deploy'
   if (r.state === 'working') return 'running'
   if (r.state === 'pr') return 'review'
   return 'finished'
@@ -588,9 +585,6 @@ export type CloudCommand =
   | { verb: 'questions' }
   | { verb: 'reply'; n: number; text: string }
   | { verb: 'help'; error?: string }
-
-/** The command list in English; `Strings.usage` holds each language's. */
-export const USAGE = EN.usage
 
 /** The longest nudge or reply text sent on. */
 export const MAX_TEXT = 2000

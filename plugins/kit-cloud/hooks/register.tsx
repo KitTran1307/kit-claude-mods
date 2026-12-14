@@ -174,7 +174,7 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     const sid = await $.session.id()
     const mine = scope ? file.rows.filter(r => inScope(r, { ...scope!, sessionId: sid }, settings.scope)) : file.rows
     const nowMs = await $.clock.now()
-    const list = withDeploy(mine.map(fromHub), deploys, t)
+    const list = withDeploy(mine.map(fromHub), deploys, t, Boolean(settings.deployCheck))
     // Before any further await: a timer refresh and a command's refresh must not both announce the same change.
     const happened = changes(previous, list)
     previous = snapshot(list)

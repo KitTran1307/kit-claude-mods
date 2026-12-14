@@ -1,0 +1,16 @@
+{
+  "_about": "Defaults. Add your own protectedPaths (folders no tool may touch) in <claude config dir>/kit-safety.json; lists are merged.",
+  "protectedPaths": [],
+  "secretTools": [
+    "sops",
+    "age",
+    "age-keygen",
+    "wrangler",
+    "gh",
+    "kssh",
+    "ssh",
+    "ssh-add",
+    "ssh-keygen",
+    "scp"
+  ]
+}

@@ -1,7 +1,5 @@
 // The plugin's state: its atoms and the per-load context shared by the hooks and the drawing.
 
-import type { EngineInterface } from 'claude-code'
-
 import type { SessionChanges, Summary } from '../types'
 import type { Snapshot } from './collect'
 import type { Style } from './data'
@@ -57,5 +55,3 @@ export type Ctx = {
   sessionFor: number | null
   actions: Actions
 }
-
-export type Engine = EngineInterface

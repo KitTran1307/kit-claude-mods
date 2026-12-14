@@ -5,7 +5,7 @@
     "url": "https://github.com/KitTran1307"
   },
   "metadata": {
-    "description": "Small Claude Code mods: a cloud-session band, a status bar for the desktop app, a to-do band with your project's memories, and a graphite theme."
+    "description": "Small Claude Code mods: a cloud-session band, a to-do band with your project's memories, and a graphite theme."
   },
   "plugins": [
     {
@@ -26,12 +26,6 @@
       "category": "productivity"
     },
     {
-      "name": "usage-bar",
-      "source": "./plugins/usage-bar",
-      "description": "See your 5-hour and weekly limits, context and model at a glance, in the Claude desktop app too: a status bar with reset countdowns and a daily pace for the week.",
-      "category": "productivity"
-    },
-    {
       "name": "kit-todos",
       "source": "./plugins/kit-todos",
       "description": "Your project's open to-dos above the prompt, most urgent first, with Do it now / Draft buttons and the project's newest memories.",
@@ -41,12 +35,6 @@
       "name": "kit-graphite",
       "source": "./plugins/kit-graphite",
       "description": "A graphite theme for the desktop and mobile apps: charcoal grays, a black accent, a dot field frozen mid-wave with drifting motes, and a pixel comet circling the middle.",
-      "category": "productivity"
-    },
-    {
-      "name": "kit-themes",
-      "source": "./plugins/kit-themes",
-      "description": "Three original themes for the desktop and mobile apps: Paper (warm light), High Contrast (WCAG AAA) and Night (low blue light). Auto follows light or dark mode; /themes picks one.",
       "category": "productivity"
     },
     {
@@ -74,12 +62,6 @@
       "category": "productivity"
     },
     {
-      "name": "kit-pet",
-      "source": "./plugins/kit-pet",
-      "description": "A small original pixel pet above the prompt that reacts to what Claude does, grows as you finish turns and cheers milestones. Three pets to pick from.",
-      "category": "productivity"
-    },
-    {
       "name": "kit-status",
       "source": "./plugins/kit-status",
       "description": "A colored dot on each session in the desktop app sidebar: working, waiting for a background command, waiting for you, or done.",
@@ -88,7 +70,7 @@
     {
       "name": "kit-safety",
       "source": "./plugins/kit-safety",
-      "description": "A safety net for risky commands: saves a snapshot before a delete, overwrite or force push, asks you in plain words, restores in one step with /safety restore, and hides well-known API keys and passwords in what Claude reads.",
+      "description": "A small guard that denies commands that lose work (git stash, reset --hard, add -A, force push...), reading secret files, edits to protected checks/ files, and deleting your Claude account folders.",
       "category": "security"
     }
   ]

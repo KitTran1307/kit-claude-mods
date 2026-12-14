@@ -111,7 +111,6 @@ const vi: Strings = {
 }
 
 export const TABLES: Record<Lang, Strings> = { en, vi }
-export const EN = en
 
 export const stringsFor = (lang: Lang): Strings => TABLES[lang]
 
