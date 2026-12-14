@@ -1,7 +1,7 @@
 {
   "name": "kit-safety",
   "displayName": "Safety Net",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A small guard that denies the commands that lose work: git stash, reset --hard, clean, checkout ., commit -a, add -A, --amend, force push; reading secret files; edits to protected checks/ files; recursive delete of account folders; and any tool touching folders you protect.",
   "author": {
     "name": "Kit Tran",

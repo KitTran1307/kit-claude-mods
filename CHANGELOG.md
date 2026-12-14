@@ -1,5 +1,13 @@
 # Changelog
 
+## kit-cloud 2.15.2, kit-safety 2.0.1
+
+- **kit-safety now looks through `eval`**: `eval "git stash"` and the like were let through.
+- **kit-safety no longer lets secrets out through git**: `git show HEAD:.env`, `git show :.env`, `git cat-file -p HEAD:.env` and the same after `git -C dir` or `git -c k=v` are denied.
+- **More ways to write to an existing `checks/` file are denied**: PowerShell `Set-Content`, `Add-Content`, `Out-File`, `Clear-Content`, `Copy-Item`, .NET `File` writers, the `>|` and `&>` redirects, `dd of=`, `install` and `perl -pi`.
+- **Fewer wrong denies**: `git stash list` and `git stash show`, `git commit -m "--amend"`, `SELECT TRUNCATE(1.23, 1)`, and the body of a quoted heredoc given to `cat`, `git` or `tee`. `wrangler kv key delete` and `kv bulk delete` are now denied like the other deletes, and a program path that reaches a protected folder through `..` is denied.
+- kit-cloud: no change in behaviour (comments only).
+
 ## kit-cloud 2.15.1, kit-agents 1.0.1, kit-graphite 1.3.2, kit-notify 1.0.1, kit-safety 2.0.0, kit-status 1.0.1, kit-todos 1.7.2, kit-turn 1.0.3, quota-coach 1.0.2
 
 - **Removed:** the usage-bar, kit-pet and kit-themes plugins are retired from the marketplace (Quota Coach and Graphite stay). If you installed them, uninstall with `/plugin uninstall <name>`.
@@ -300,7 +308,7 @@ Nine new plugins and updates to the four existing ones.
 
 ## usage-bar 2.0.1
 
-- **A privacy policy of its own** ([PRIVACY.md](plugins/usage-bar/PRIVACY.md)): what Usage Bar reads on your computer
+- **A privacy policy of its own** (PRIVACY.md, since removed with the plugin): what Usage Bar reads on your computer
   (Claude Code's session figures, this session's transcript, the email in your login record, your settings files),
   the one option it saves, and that it sends nothing anywhere. The README's privacy section links to it.
 - Shown as "Usage Bar" wherever Claude Code lists plugins by their display name.
