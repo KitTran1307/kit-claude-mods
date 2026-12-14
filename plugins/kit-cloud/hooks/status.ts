@@ -75,8 +75,8 @@ export function deployResult(exitCode: number | null | undefined, stdout: string
 
 /**
  * The events worth waking Claude for: a `merged` whose deploy check already says deployed (or nothing to deploy) is left
- * out, since nothing is left to do (2026-12-02: the local session merged and shipped a PR itself, then was woken by
- * that very merge). Every other event, and a merge not known to be live, still wakes.
+ * out, since nothing is left to do. Every other event, and a merge not known to be live, still wakes, unless only
+ * information events remain after the drop (then nobody is woken).
  */
 export function wakeWorthy(events: unknown[], deployOf: (trackId: string) => DeployState | 'unknown' | undefined): unknown[] {
   const kept = events.filter(e => {
@@ -86,7 +86,6 @@ export function wakeWorthy(events: unknown[], deployOf: (trackId: string) => Dep
     return !(s === 'deployed' || s === 'none')
   })
   // A live merge dropped and only information left (its own "pr-opened"): nobody is woken for "To do: nothing"
-  // (PTH #116, 2026-12-06: a pr-opened + merged batch, already live, still woke the session with nothing to do).
   if (kept.length < events.length && kept.every(e => todoHint(asObj(e)) === 'info')) return []
   return kept
 }
@@ -97,8 +96,7 @@ export const deployKey = (r: CloudRow): string => `${r.id}#${r.pr ?? 0}`
 /**
  * The rows with what is known of their deploy, the state's word added to the detail ("merged #3 · not deployed").
  * `checking` (a deploy check is set): a merged row the check has not answered, or could not tell, is 'unknown' and waits
- * in the deploy group, so the band never says "all finished" while a deploy is unconfirmed (owner 2026-12-08: "khi hiện
- * xong hết nghĩa là tất cả cloud đã xong", PTH #130 showed "Tất cả đã xong" two minutes after its merge, not yet live).
+ * in the deploy group, so the band never says "all finished" while a deploy is unconfirmed.
  */
 export function withDeploy(rows: CloudRow[], known: Map<string, { state: DeployState }>, t: Strings = EN, checking = true): CloudRow[] {
   return rows.map(r => {
@@ -176,7 +174,7 @@ const TRACK_KEYS = ['repo', 'url', 'title']
 
 /**
  * One event with its long GitHub text cut (cloud-pilot questions reads a question whole). A question is never cut: the
- * hub caps it at 2000 characters, and 8 of 61 real ones arrived cut, so the session fetched them again (2026-12-04).
+ * hub caps it at 2000 characters, and a cut question makes the session fetch it again.
  */
 function trimmed(e: unknown): unknown {
   if (!e || typeof e !== 'object') return e
@@ -242,8 +240,8 @@ type Group = { raw: number[]; event: Obj }
 
 /**
  * Events of the same kind on the same track (and the same question) collapse into the newest, with `times` and
- * `first_at`: one track had 11 events (stalled, conflict, stalled, conflict...) saying the same thing. Order is by the
- * newest member, so oldest first stays true.
+ * `first_at`: a track can repeat the same thing (stalled, conflict, stalled...). Order is by the newest member, so
+ * oldest first stays true.
  */
 function collapse(events: unknown[]): Group[] {
   const groups = new Map<string, { raw: number[]; list: Obj[] }>()
@@ -288,10 +286,9 @@ function todoLine(events: Obj[], tracks: Record<string, Obj>): string {
 
 /**
  * What Claude in this session reads when cloud-pilot has news for it: a first line, what is to do, how to treat the text,
- * then the JSON of a `cloud-pilot wait` plus `tracks` (repo, branch, url, title once per track). Text from GitHub only
+ * then the JSON of a `cloud-pilot wait` plus `tracks` (repo, url, title once per track). Text from GitHub only
  * ever sits in `untrusted_*` fields, cut when long (a question never). As many events as fit in one message; `rest`
  * waits for the next one.
- * 2026-12-04: 42% of 312 real wakes ended with "nothing to do", and every event repeated its track's facts.
  */
 export function wakeBatch(events: unknown[]): { text: string; rest: unknown[] } {
   const groups = collapse(events)
@@ -351,12 +348,11 @@ export const GROUP_ORDER: GroupKey[] = ['needs', 'answer', 'merge', 'deploy', 'r
 export const readyToMerge = (r: CloudRow): boolean => r.state === 'pr' && r.ready === true && !/CI failed/i.test(r.detail)
 
 /**
- * Which group a row is in: asking, silent or a failed CI needs the person; merged but not deployed waits for a deploy;
- * a PR otherwise waits for review.
+ * Which group a row is in: silent or a failed CI needs the person; a question goes to the 'answer' group; merged but not
+ * deployed waits for a deploy; a PR otherwise waits for review.
  */
 export function groupOf(r: CloudRow): GroupKey {
-  // A cloud session's question goes to the local Claude session, which answers it or asks the person itself (owner
-  // 2026-12-02: "bên cloud cần hỏi thì phải chuyển cho bạn để bạn hỏi tôi"): never "needs you".
+  // A cloud session's question goes to the local Claude session, which answers it or asks the person itself: never "needs you".
   if (r.state === 'question') return 'answer'
   if (r.state === 'silent' || (r.state === 'pr' && /CI failed/i.test(r.detail))) return 'needs'
   if (readyToMerge(r)) return 'merge'
@@ -557,8 +553,7 @@ function norm(p: string): string {
 export function inScope(row: { account?: string; repoRoot?: string; repo?: string; discovered?: boolean; ownerSessionId?: string; kind?: string; discover?: boolean }, scope: Scope, mode: ScopeMode = 'account+repo'): boolean {
   if (mode === 'all') return true
   // session: only the cloud sessions this Claude session started or took over. A branch a repository watch found by
-  // itself, and the watch's own row, belong to no one here: a session that uses no cloud shows nothing (owner
-  // 2026-12-01, a band showed "1 working" in a session that had started none).
+  // itself, and the watch's own row, belong to no one here: a session that uses no cloud shows nothing.
   if (mode === 'session') return Boolean(scope.sessionId) && row.ownerSessionId === scope.sessionId && !row.discovered && !(row.kind === 'repo' && row.discover)
   // A session found by watching has no known account: it shows for every account in its repo.
   if (mode === 'account+repo' && !row.discovered && (row.account ?? '') !== scope.account) return false
@@ -764,8 +759,8 @@ export type Step = { mark: string; color: string; word?: string }
 export type Turn = '' | 'local' | 'you' | 'cloud'
 
 /**
- * A session as four steps, Cloud → PR → Merge → Live, and whose turn it is (owner's pick 2026-12-02, option B: "cloud
- * finished but nothing went live" must be visible at a glance). Live is known only from a deploy check: without one a
+ * A session as four steps, Cloud → PR → Merge → Live, and whose turn it is, so "cloud finished but nothing went live"
+ * shows at a glance. Live is known only from a deploy check: without one a
  * merged session shows "?" there, never "live".
  */
 export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: Turn; live: boolean } {
@@ -774,11 +769,10 @@ export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: T
   const failing = r.state === 'pr' && /CI failed/i.test(r.detail)
   const hasPr = (r.pr ?? 0) > 0 || r.state === 'pr' || r.state === 'done' || r.state === 'closed'
   // An open PR means the cloud session is not finished: it merges its own PR at the end (cloud-kit policy), and
-  // often goes on pushing after opening it (owner 2026-12-02: #76 "đang làm tiếp" while the band read finished).
+  // often goes on pushing after opening it.
   // cloud-pilot 1.12+ says more: a draft, or a PR not yet found ready (ready false), is still the cloud's work and
-  // nothing waits to merge; a PR it told as ready-to-merge is local Claude's to merge (2026-12-02: drafts #78, #59
-  // read "to merge, local Claude's turn"). A non-draft PR left quiet but not ready (a review or its base blocks it), or
-  // one from an older hub, shows as before: the band cannot tell that the cloud is still at it.
+  // nothing waits to merge; a PR it told as ready-to-merge is local Claude's to merge. A non-draft PR left quiet but not
+  // ready (a review or its base blocks it), or one from an older hub, gets no at-work mark: the band cannot tell.
   const ready = readyToMerge(r)
   const atWork = r.state === 'pr' && !failing && !ready && (r.draft === true || (r.ready === false && r.quiet !== true))
   const cloud: Step = r.state === 'working' || atWork ? { mark: '●', color: 'success', word: t.step.working }
