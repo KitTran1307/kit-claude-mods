@@ -10,8 +10,6 @@
 | kit-agents | the session's live subagent list (names, models, state) | nothing | nothing | none |
 | kit-notify | events Claude Code reports (turn finished and its first answer line, permission prompts, questions), the text of the prompt box (to see whether you are typing, and to queue it on request; queued prompts are shown to you only), Claude Code's `language` setting | nothing on disk (the queue and the welcome-back card live in the session's memory) | the system's own sound player on its bundled sound file: `powershell` (Windows) or `paplay`, `aplay`, `canberra-gtk-play` (Linux); `uname -sr` once on an older Claude Code | none |
 | kit-cloud | cloud-pilot's `state.json` and `install.json` | nothing directly | `git` (repo root, origin), the `cloud-pilot` CLI | the hub calls the GitHub API through `gh` |
-| kit-graphite | Claude Code's `language` setting, its own on/off choice | that choice (only on `/graphite on` and `off`) | `claude --version` (doctor only) | none |
-| kit-status | the session's events and its last reply (to see whether it ends on a question), in memory | nothing stored; it changes the session's name (a dot at its start) through the app's own session tools | nothing | none |
 | kit-safety | each tool call (command text or file path), in memory, to allow or deny it; its two config files (`config.json`, and `kit-safety.json` in your Claude config folder if you made one) | nothing | none | none |
 
 The GitHub side (tokens, the one possible write: deleting a merged `claude/*` branch when you opt in) belongs to

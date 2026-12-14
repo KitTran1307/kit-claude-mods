@@ -27,7 +27,7 @@ export type Strings = {
   allDeployed: string
   deployWord: Record<DeployState, string>
   allDoneNews: (deployed: boolean) => string
-  // The four-step line of each session: Cloud → PR → Merge → Live, and whose turn it is
+  // The four-step line of each session (owner's pick 2026-12-02): Cloud → PR → Merge → Live, and whose turn it is
   stepsLegend: string
   step: { waitMerge: string; waitDeploy: string; live: string; noDeploy: string; working: string }
   turn: { local: string; you: string; cloud: string }

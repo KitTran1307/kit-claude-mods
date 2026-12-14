@@ -53,7 +53,6 @@ export function parse(line) {
   let toks = [], cur = '', has = false, q = '', redir = []
   const pushTok = () => { if (has) toks.push(cur); cur = ''; has = false }
   const pushSeg = () => { pushTok(); if (toks.length || redir.length) segs.push(finish(toks, redir)); toks = []; redir = [] }
-  const docs = [] // delimiters of quoted heredocs opened on this line; their bodies are text, not commands
   for (let i = 0; i < line.length; i++) {
     const c = line[i]
     if (q) {
@@ -63,36 +62,10 @@ export function parse(line) {
       continue
     }
     if (c === "'" || c === '"') { q = c; has = true; continue }
-    if (c === '<' && line[i + 1] === '<' && line[i + 2] === '<') { cur += '<<<'; has = true; i += 2; continue } // here-string: not a heredoc
-    if (c === '<' && line[i + 1] === '<') {
-      const m = /^(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([^\s;|&()<>]+))/.exec(line.slice(i + 2))
-      if (m) {
-        const k = cmdIndex(toks)
-        // only a quoted delimiter on a command that just stores or prints its input: any other body may be run (bash <<'EOF', psql <<'EOF')
-        if ((m[2] !== undefined || m[3] !== undefined) && k >= 0 && TEXT_SINKS.has(cmdName(toks[k]))) docs.push({ tab: !!m[1], end: m[2] ?? m[3] })
-        pushTok(); i += 1 + m[0].length; continue
-      }
-    }
-    // a redirect glued to a word (echo x>f, cat<f) starts its own token; a leading fd number stays with it
-    if ((c === '>' || c === '<') && cur && !/^((\d+|&)[<>|]*|[<>|]+)$/.test(cur)) pushTok()
-    if (c === '>' || c === '<') { cur += c; has = true; continue }
     if (c === '\n' || c === ';' || c === '|' || c === '&' || c === '(' || c === ')' || c === '`' || c === '{' || c === '}') {
       if (c === '&' && (line[i - 1] === '>' || line[i + 1] === '>')) { cur += c; has = true; continue }
       if (c === '|' && line[i - 1] === '>') { cur += c; has = true; continue }
-      pushSeg()
-      if (c !== '\n') docs.length = 0 // text piped or chained after a heredoc may run the body (cat <<'EOF' | bash)
-      if (c === '\n') while (docs.length) {
-        const d = docs.shift()
-        let p = i + 1
-        while (p < line.length) {
-          let e = line.indexOf('\n', p); if (e < 0) e = line.length
-          const text = line.slice(p, e).replace(/\r$/, '')
-          p = e + 1
-          if ((d.tab ? text.replace(/^\t+/, '') : text) === d.end) break
-        }
-        i = Math.min(p, line.length) - 1
-      }
-      continue
+      pushSeg(); continue
     }
     if (c === ' ' || c === '\t' || c === '\r') { pushTok(); continue }
     cur += c; has = true
@@ -103,7 +76,7 @@ export function parse(line) {
 function finish(toks, redir) {
   const out = []
   for (let i = 0; i < toks.length; i++) {
-    const m = /^(\d*|&)(>>?\|?|<)(.*)$/.exec(toks[i])
+    const m = /^(\d*)(>>?|<)(.*)$/.exec(toks[i])
     if (!m) { out.push(toks[i]); continue }
     let path = m[3]
     if (!path && toks[i + 1] !== undefined) { path = toks[i + 1]; i++ }
@@ -113,7 +86,6 @@ function finish(toks, redir) {
   return seg
 }
 
-const TEXT_SINKS = new Set(['cat', 'git', 'tee', 'gh', 'wc', 'tr', 'sort', 'head', 'tail'])
 const WRAP = new Set(['env', 'command', 'sudo', 'nohup', 'time', 'exec', 'builtin', 'nice', 'then', 'do', 'else', '!', 'if', 'while', 'until', 'xargs'])
 const INNER = new Set(['bash', 'sh', 'zsh', 'dash', 'pwsh', 'powershell', 'cmd', 'eval'])
 /** Index of the real command in a token list (after env assignments and wrappers), or -1. */
@@ -149,14 +121,12 @@ export function commands(line, depth = 0) {
     const i = cmdIndex(t)
     if (i < 0) { if (seg.redir.length) out.push({ name: '', args: [], redir: seg.redir }); continue }
     const name = cmdName(t[i]), args = t.slice(i + 1)
-    out.push({ name, args, redir: seg.redir, prog: t[i] })
+    out.push({ name, args, redir: seg.redir })
     const run = runnerInner(name, args)
     if (run) out.push({ name: cmdName(run[0]), args: run.slice(1), redir: [] })
     if (INNER.has(name) && depth < 3) {
-      // eval runs all of its arguments, the others take the text after a -c flag
-      if (name === 'eval') out.push(...commands(args.slice(args[0] === '--' ? 1 : 0).join(' '), depth + 1))
-      else for (let j = 0; j < args.length; j++) {
-        if (/^-?\/?(c|command|lc|ec)$/i.test(args[j]) || /^-[a-z]*c$/.test(args[j])) out.push(...commands(args.slice(j + 1).join(' '), depth + 1))
+      for (let j = 0; j < args.length; j++) {
+        if (name === 'eval' || /^-?\/?(c|command|lc|ec)$/i.test(args[j]) || /^-[a-z]*c$/.test(args[j])) out.push(...commands(args.slice(j + 1).join(' '), depth + 1))
       }
     }
   }
@@ -170,31 +140,20 @@ const shortHas = (tok, letters, stop = '') => {
   return false
 }
 
-/** Index of the git subcommand: global options come first, and -C / -c / --git-dir ... take a value. */
-function gitSubAt(args) {
-  let i = 0
-  const withVal = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])
-  while (i < args.length && args[i].startsWith('-')) i += withVal.has(args[i]) ? 2 : 1
-  return i
-}
-// options of git commit whose next token is text or a file name, never a flag
-const COMMIT_VAL = /^(-m|-F|-C|-c|-t|--message|--file|--reuse-message|--reedit-message|--template|--author|--date|--cleanup|--trailer)$/
-
 /** Rule 1. */
 export function gitDeny({ name, args }) {
   if (name !== 'git') return ''
-  const i = gitSubAt(args)
-  const sub = (args[i] || '').toLowerCase(), rest = args.slice(i + 1), a = rest, has = (...x) => a.some((t) => x.includes(t))
+  let i = 0
+  const withVal = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path'])
+  while (i < args.length && args[i].startsWith('-')) i += withVal.has(args[i]) ? 2 : 1
+  const sub = (args[i] || '').toLowerCase(), a = args.slice(i + 1), has = (...x) => a.some((t) => x.includes(t))
   const mainName = /^(.*\/)?(main|master)$/
-  if (sub === 'stash' && !['list', 'show'].includes((a[0] || '').toLowerCase())) return 'git stash'
+  if (sub === 'stash') return 'git stash'
   if (sub === 'reset' && has('--hard')) return 'git reset --hard'
   if (sub === 'clean' && !a.some((t) => t === '-n' || t === '--dry-run' || shortHas(t, 'n'))) return 'git clean'
   if (sub === 'checkout' && has('.', './')) return 'git checkout .'
   if (sub === 'restore' && has('.', './') && !(has('--staged', '-S') && !has('--worktree', '-W'))) return 'git restore .'
   if (sub === 'commit') {
-    // a value flag swallows the next token even when that looks like a flag; a swallowed token swallows nothing
-    const a = []
-    for (let k = 0; k < rest.length; k++) { a.push(rest[k]); if (COMMIT_VAL.test(rest[k]) || /^-[A-Za-z]*[mFCct]$/.test(rest[k])) k++ }
     if (a.some((t) => t === '--all' || t.startsWith('--al') && '--all'.startsWith(t) || shortHas(t, 'a', 'mFCctS'))) return 'git commit -a'
     if (a.some((t) => t.length > 3 && t.startsWith('--am') && '--amend'.startsWith(t))) return 'git commit --amend'
   }
@@ -228,8 +187,6 @@ const secretFile = (p) => {
   return n.includes('/.ssh/') || n.endsWith('/.ssh') || n === '.ssh' || n.startsWith('.ssh/') || n.startsWith('~/.ssh') || n.includes('/sops/age/')
 }
 
-const PS_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'clear-content', 'clc', 'copy-item', 'cpi', 'new-item', 'ni', 'set-item', 'rename-item', 'rni'])
-const DOTNET_WRITE = /IO\.File\]?::(Write|Append|Copy|Move|Delete|Replace|Create|Open(?!Read|Text))/i
 const DELETERS = new Set(['rm', 'unlink', 'rmdir', 'del', 'erase', 'rd', 'remove-item', 'ri', 'rimraf'])
 const MOVERS = new Set(['mv', 'move', 'move-item', 'mi', 'ren', 'rename'])
 function deleteTargets(c) {
@@ -266,19 +223,16 @@ const nextCwd = (c, cwd) => {
 }
 const unflag = (x) => x.replace(/^--?[\w-]+=/, '')
 
-const DROP_SQL = /\b(drop\s+(database|table|schema|index|view)|truncate\b(?!\s*\())/i // TRUNCATE(x, n) is the number function
-const DELETE_ALL = /\bdelete\s+from\s+[^\s;]+\s*(?=;|--|$)/i // DELETE FROM x with no WHERE, also before another statement
-const noComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ')
+const DROP_SQL = /\b(drop\s+(database|table|schema|index|view)|truncate\b)/i
+const DELETE_ALL = /\bdelete\s+from\s+[^\s;]+\s*;?\s*$/i // DELETE FROM x with no WHERE
 function dataDeny(c) {
   const t = [c.name, ...c.args].map((x) => x.toLowerCase())
   if (c.name === 'wrangler') {
     if (t.includes('d1') && t.includes('delete')) return 'wrangler d1 delete'
     if (t.includes('r2') && t.includes('delete')) return 'wrangler r2 delete'
-    // kv key delete / kv bulk delete / kv namespace delete / kv:key delete: delete is the subcommand, not a key named delete
-    const kv = t.findIndex((x) => /^kv(:[a-z]+)?$/.test(x))
-    if (kv >= 0 && t.slice(kv + 1).filter((x) => !x.startsWith('-')).slice(0, 2).includes('delete')) return 'wrangler kv delete'
+    if (t.some((x) => /^kv(:namespace)?$/.test(x)) && t.includes('delete') && t.some((x) => x.startsWith('namespace') || x === 'kv:namespace')) return 'wrangler kv namespace delete'
   }
-  if (['psql', 'mysql', 'sqlite3', 'wrangler', 'mongosh', 'sqlcmd', 'turso', 'prisma', 'sqlite'].includes(c.name) && (DROP_SQL.test(noComments(c.args.join(' '))) || c.args.some((x) => DELETE_ALL.test(noComments(x))))) return 'SQL DROP / TRUNCATE / DELETE without WHERE'
+  if (['psql', 'mysql', 'sqlite3', 'wrangler', 'mongosh', 'sqlcmd', 'turso', 'prisma', 'sqlite'].includes(c.name) && (DROP_SQL.test(c.args.join(' ')) || c.args.some((x) => DELETE_ALL.test(x)))) return 'SQL DROP / TRUNCATE / DELETE without WHERE'
   if (c.name === 'prisma' && (t.includes('reset') || t.includes('--force-reset') || t.includes('--accept-data-loss'))) return 'prisma reset / data-loss push'
   return ''
 }
@@ -296,10 +250,9 @@ function secretRead(c, cfg, prevOf) {
   const fromRedir = hit(c.redir.filter((r) => r.op === '<').map((r) => r.path))
   if (fromRedir) return fromRedir
   if (HARMLESS.has(c.name)) return ''
-  if (c.name === 'git' && !GIT_READS.has((c.args[gitSubAt(c.args)] || '').toLowerCase())) return ''
+  if (c.name === 'git') { const sub = c.args.find((x) => !x.startsWith('-')) || ''; if (!GIT_READS.has(sub.toLowerCase())) return '' }
   const args = c.args.filter((x, i) => !/^--?env-?file$/i.test(c.args[i - 1] || '') && !/^--?env-?file=/i.test(x))
-  // git show HEAD:.env and git show :.env name the file after the last colon
-  const direct = hit(args.flatMap((x) => { const u = unflag(x).replace(/^@/, ''); return c.name === 'git' && u.includes(':') ? [u, u.slice(u.lastIndexOf(':') + 1)] : [u] }))
+  const direct = hit(args.map((x) => unflag(x).replace(/^@/, '')))
   if (direct) return direct
   if (INTERPRETERS.has(c.name) || /^python[\d.]+$/.test(c.name)) return hit(args.flatMap(pieces))
   return ''
@@ -331,7 +284,7 @@ export function evaluate(input, cfg = loadConfig(), env = process.env) {
   let at = cwd
   for (const c of cmds) {
     at = nextCwd(c, at)
-    const bad = [c.prog, ...c.args.map(unflag), ...c.redir.map((r) => r.path)].filter(Boolean).find((p) => protectedAt(at, p))
+    const bad = [...c.args.map(unflag), ...c.redir.map((r) => r.path)].find((p) => protectedAt(at, p))
     if (bad) return PROT(bad)
     if (at !== cwd && isProtectedPath(at, cfg)) return PROT(at)
   }
@@ -367,16 +320,9 @@ export function evaluate(input, cfg = loadConfig(), env = process.env) {
       if (DELETERS.has(c.name) || MOVERS.has(c.name)) targets.push(...c.args.filter((t) => !/^-/.test(t)))
       else if (c.name === 'git' && /^(rm|mv)$/.test(c.args.find((t) => !t.startsWith('-')) || '')) targets.push(...c.args.filter((t) => !t.startsWith('-')).slice(1))
       else if (c.name === 'truncate') targets.push(...c.args.filter((t) => !t.startsWith('-')))
-      else if (c.name === 'copy-item' || c.name === 'cpi') targets.push(...c.args.map((t) => t.replace(/^-[A-Za-z]+:/, '')).filter((t) => !t.startsWith('-')).slice(-1)) // the destination; the source is only read
-      else if (PS_WRITERS.has(c.name)) targets.push(...c.args.map((t) => t.replace(/^-[A-Za-z]+:/, '')).filter((t) => !t.startsWith('-')))
-      else if (c.name === 'dd') targets.push(...c.args.filter((t) => /^of=/.test(t)).map((t) => t.slice(3)))
-      else if (c.name === 'install') targets.push(...c.args.filter((t) => !t.startsWith('-')).slice(-1))
-      else if (c.name === 'perl' && c.args.some((t) => /^-[A-Za-z]*i/.test(t))) targets.push(...c.args.filter((t) => !t.startsWith('-')))
       else if (c.name === 'sed' && c.args.some((t) => t === '--in-place' || shortHas(t, 'i'))) targets.push(...c.args.filter((t) => !t.startsWith('-')))
       else if (['cp', 'copy', 'tee'].includes(c.name)) { const pl = c.args.filter((t) => !t.startsWith('-')); targets.push(...(c.name === 'tee' ? pl : pl.slice(-1))) }
       targets.push(...c.redir.filter((r) => r.op !== '<').map((r) => r.path))
-      // .NET file writers: look at every word of the line
-      if (DOTNET_WRITE.test(cmdLine)) targets.push(...cmdLine.split(/[\s'"(),;]+/))
       let t = targets.find((x) => inChecks(at, x))
       // a recursive delete of a folder that holds a checks/ dir (rm -rf ., rm -rf ..)
       if (!t && d && d.recursive) t = d.targets.find((x) => isDir(absPath(at, x) + '/checks'))

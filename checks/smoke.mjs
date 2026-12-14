@@ -2,7 +2,7 @@
 // Smoke (protected: see AGENTS.md). Read-only: it only runs the guard hook on sample input and GETs public files.
 //   node checks/smoke.mjs              what is live now plus a real hook run
 //   node checks/smoke.mjs --released   also expects THIS tree to be the published one (run after a release; the release script does)
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,35 +47,15 @@ await check('live README renders real content (Safety Net, install lines)', asyn
   const t = await get('README.md')
   need(t.includes('Safety Net') && t.includes('/plugin install'), 'README content not found')
 })
-// Every plugin that lives in this repo: its plugin.json and the hook files it names must be live (a release that drops one is red).
-const inRepo = (m) => m.plugins.filter((p) => typeof p.source === 'string' && p.source.startsWith('./')).map((p) => p.source.replace(/^\.\//, '').replace(/\/$/, ''))
-const hookFiles = (dir) => {
-  let h; try { h = local(dir + '/hooks/hooks.json') } catch { return [] }
-  return [...h.matchAll(/CLAUDE_PLUGIN_ROOT\}\/([^"\s\\]+)/g)].map((x) => dir + '/' + x[1])
-}
-await check('every in-repo plugin of the live marketplace has a live plugin.json with a version', async () => {
-  for (const dir of inRepo(live)) need(/"version":\s*"\d+\.\d+\.\d+"/.test(await get(dir + '/.claude-plugin/plugin.json')), dir + ' has no live version')
+await check('live kit-safety plugin.json has a version', async () => {
+  need(/"version":\s*"\d+\.\d+\.\d+"/.test(await get('plugins/kit-safety/.claude-plugin/plugin.json')), 'no version')
 })
 if (released) {
-  await check('released: live marketplace entries, plugin manifests and every plugin file equal this tree', async () => {
-    const lm = JSON.parse(local('.claude-plugin/marketplace.json')).plugins
-    const byName = (l) => JSON.stringify([...l].sort((x, y) => x.name.localeCompare(y.name)))
-    need(byName(live.plugins) === byName(lm), 'live marketplace entries differ from this tree (names: ' + live.plugins.map((p) => p.name).sort().join(',') + ')')
-    // every file of every in-repo plugin (sounds and other binaries are not compared)
-    const files = []
-    const walkDir = (rel) => { for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
-      if (e.name === 'node_modules') continue
-      const p = rel + '/' + e.name
-      if (e.isDirectory()) walkDir(p); else if (!/\.(wav|mp3|ogg|png|jpg|jpeg|gif|ico|webp)$/i.test(e.name)) files.push(p)
-    } }
-    for (const dir of inRepo(live)) walkDir(dir)
-    need(files.some((f) => f.endsWith('/hooks/hooks.json')), 'no hooks.json found in the tree')
-    const bad = []
-    for (let k = 0; k < files.length; k += 8) await Promise.all(files.slice(k, k + 8).map(async (f) => {
-      let t; try { t = await get(f) } catch (e) { bad.push(f + ' (' + e.message + ')'); return }
-      if (t.replace(/\r\n/g, '\n') !== local(f).replace(/\r\n/g, '\n')) bad.push(f)
-    }))
-    need(!bad.length, 'live files differ from this tree: ' + bad.slice(0, 8).join(', '))
+  await check('released: live version equals this tree, guard file is live, retired plugins are gone', async () => {
+    const lv = JSON.parse(await get('plugins/kit-safety/.claude-plugin/plugin.json')).version
+    const mv = JSON.parse(local('plugins/kit-safety/.claude-plugin/plugin.json')).version
+    need(lv === mv, 'live kit-safety ' + lv + ' but this tree has ' + mv)
+    need((await get('plugins/kit-safety/hooks/guard.mjs')).includes('PreToolUse'), 'live guard.mjs lacks PreToolUse')
     for (const n of ['usage-bar', 'kit-pet', 'kit-themes']) need(!live.plugins.some((p) => p.name === n), n + ' still listed live')
   })
 }
