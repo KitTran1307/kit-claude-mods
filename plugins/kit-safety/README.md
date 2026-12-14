@@ -11,15 +11,19 @@ It reads the tool call as text and never runs anything. A deny shows Claude the 
 
 | # | Rule | Examples |
 | --- | --- | --- |
-| 1 | Git commands that lose work | `git stash`, `reset --hard`, `clean` (not `-n`), `checkout .`, `restore .`, `commit -a` / `--all` / `--amend`, `add -A` / `--all` / `.`, `push --force` / `-f` / `--force-with-lease` / `+branch`, `branch -D main`, `push --delete main` |
+| 1 | Git commands that lose work | `git stash` (not `stash list` / `stash show`), `reset --hard`, `clean` (not `-n`), `checkout .`, `restore .`, `commit -a` / `--all` / `--amend`, `add -A` / `--all` / `.`, `push --force` / `-f` / `--force-with-lease` / `+branch`, `branch -D main`, `push --delete main` |
 | 2 | Any tool touching a protected folder | every path in `protectedPaths` (below), also when it is the working folder |
 | 3 | Reading or printing secret files | `.env*` (not `.env.example`), `auth.json`, `*.pem`, `*.key`, `*.agekey`, `id_rsa`, `~/.ssh`, SOPS plaintext (`*.dec.yaml`); by the Read/Grep/Glob tools, or in a shell by any command that gets such a file as an argument (`cat`, `cp`, `curl`, `tar`, `git show`, `python -c "open('.env')"`...). Commands that only name a file (`ls`, `rm`, `test`, `git add`, `--env-file .env`) and tools in `secretTools` (sops, wrangler, gh, ssh...) are not blocked |
 | 4 | Changing an **existing** file under a `checks/` folder (edit, write, rm, mv, sed -i, redirect) | the protected core tests and smoke. New files are fine. Set `KIT_CHECKS_UNLOCK=1` for a deliberate change, then commit it on its own with the reason |
 | 5 | Recursive delete of `~/.claude-acc<N>`, the home folder or the filesystem root | `rm -rf ~/.claude-acc2`, `Remove-Item -Recurse`, `rd /s`, `find -delete` |
-| 6 | Dropping data | SQL `DROP DATABASE/TABLE`, `TRUNCATE TABLE`, `wrangler d1/r2/kv` delete, `prisma migrate reset`. `KIT_DATA_UNLOCK=1` allows it |
+| 6 | Dropping data | SQL `DROP DATABASE/TABLE`, `TRUNCATE TABLE`, `wrangler d1/r2/kv` delete (including `kv key delete`, `kv bulk delete`), `prisma migrate reset`. `KIT_DATA_UNLOCK=1` allows it |
 
 Commands are split into segments; `env`, `sudo`, `time`, `kit-heavy run --`, `bash -c "..."`, `eval` and `git -C dir` are looked through.
-Text inside quotes (a commit message, an `echo`) is data, not a command.
+Text inside quotes (a commit message, an `echo`) is data, not a command, and so is the body of a quoted heredoc (`cat <<'EOF'`, `git commit -F - <<'EOF'`); the body of a heredoc given to a shell or an interpreter is still checked.
+
+## What it does not cover
+
+It is a text check, not a sandbox. Rule 4 knows the usual writers (redirects including `>|` and `&>`, `tee`, `cp`, `mv`, `rm`, `sed -i`, `dd of=`, `install`, `perl -pi`, PowerShell `Set-Content` / `Add-Content` / `Out-File` / `Clear-Content` / `Copy-Item`, .NET `File` writers); a script that writes a file by itself (`node -e`, `python -c`), a heredoc with an unquoted delimiter that holds a command, SQL fed through a heredoc and variables that hold a path are not followed. It stops mistakes, not a determined attempt.
 
 ## Config
 

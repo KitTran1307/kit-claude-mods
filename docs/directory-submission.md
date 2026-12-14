@@ -3,7 +3,7 @@
 Text for the owner to paste into the claude.ai/directory submission form. Nothing here has been submitted.
 Repository: https://github.com/KitTran1307/kit-claude-mods. Author: Kit Tran.
 
-## The three plugins
+## The plugins written up so far (kit-cloud, kit-todos, kit-graphite; the other six are not described here yet)
 
 ### kit-cloud
 
@@ -58,7 +58,7 @@ theme on or off and check why it is not showing. A matching color scheme for Win
   (`terminal/add-to-windows-terminal.py`, run by you) edits Windows Terminal's settings file after making a backup.
 - Sends: nothing. No network requests.
 
-## Privacy (all three plugins)
+## Privacy (the plugins above)
 
 - Nothing leaves your computer, except kit-cloud's own calls to GitHub (reading, and on your command posting a reply or nudge), which go through your own `gh` login.
 - No telemetry, no analytics, no data sent to the author or to Anthropic.
@@ -90,7 +90,7 @@ Missing, for the owner to capture:
 
 - [x] `displayName` is present in every `plugins/*/.claude-plugin/plugin.json`.
 - [ ] Versions match across `plugin.json`, the marketplace file and CHANGELOG.
-- [ ] `claude plugin validate .` and `claude plugin validate plugins/<name>` pass for all three: ___ of ___.
+- [ ] `claude plugin validate .` and `claude plugin validate plugins/<name>` pass for every plugin: ___ of ___.
 - [ ] `npm run check` passes and CI is green.
 - [ ] Missing screenshots above are captured and linked from the READMEs.
 - [ ] README and this text agree on what is read, written and sent.

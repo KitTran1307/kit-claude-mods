@@ -219,9 +219,8 @@ let entrypoint = ''
 
 /**
  * Whether a person reads this session, so a wake reaches someone. The desktop app (and the IDE extensions) run Claude
- * Code as an SDK host: `isInteractive` is false there, yet a person is at the app's prompt. Before 2.8.1 those sessions
- * were never woken and a finished cloud session sat in the queue unread (owner 2026-11-27). A plain `claude -p` draws on
- * no surface and is not the desktop app: still never woken.
+ * Code as an SDK host: `isInteractive` is false there, yet a person is at the app's prompt, so they count as present. A plain
+ * `claude -p` draws on no surface and is not the desktop app: never woken.
  */
 async function personHere($: EngineInterface): Promise<boolean> {
   if (interactive || entrypoint === 'claude-desktop') return true
@@ -349,7 +348,7 @@ async function liveMergesDropped($: EngineInterface, events: unknown[], list: Cl
   if (kept.length < events.length) {
     $.ui.log(`kit-cloud: ${events.length - kept.length} merge(s) already deployed: logged, nobody woken`, { to: 'debug' })
     // Claude is not woken, but the person still hears that the work is live (a cloud session may have merged and shipped
-    // it on its own: review 2026-12-02), one line per merge.
+    // it on its own), one line per merge.
     if (settings.notifyInSession) {
       for (const e of events) {
         if (kept.includes(e)) continue
@@ -715,15 +714,14 @@ function scopeLabel(list: CloudRow[]): string {
   return repos.size === 1 ? [...repos][0]! : ''
 }
 
-/** Sessions the folded band lists as four steps under its header (owner's pick 2026-12-02: option B). */
+/** Sessions the folded band lists as four steps under its header. */
 const PIPE_ROWS = 4
 
 /**
  * The rows this plugin's part may take. maxRows is the terminal's height on the main screen, but the slot is capped
  * at half the terminal (the prompt's rows included) and a taller tree scrolls to its END: the header and the most
- * urgent session went out of view while finished ones stayed (owner 2026-12-02, #76 still being worked on, the band
- * showed only #77 and #75 "✓ live"). So: the window's own rows (scroll.bodyRows) when smaller, less one row kept
- * for the plugins stacked beneath.
+ * urgent session scroll out of view while finished ones stay. So: the window's own rows (scroll.bodyRows) when smaller,
+ * less one row kept for the plugins stacked beneath.
  */
 export function bandBudget(props: { maxRows?: unknown; scroll?: { bodyRows?: unknown } }): number {
   const max = Number(props.maxRows) || 20

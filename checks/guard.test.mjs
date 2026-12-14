@@ -120,6 +120,46 @@ test('review fixes: mirror push, forced branch delete, runners, .envrc, interpre
   rmSync(cdir, { recursive: true, force: true })
 })
 
+test('review R12-24: eval, git reads of secrets, more checks/ writers, heredocs, commit text, kv, SQL, program path', () => {
+  for (const c of ['eval "git stash"', 'eval git stash', "eval 'git reset --hard'", 'eval "eval \'git add -A\'"']) denied(c)
+  for (const c of ['git show HEAD:.env', 'git show :.env', 'git -C . show HEAD:.env', 'git -C sub show .env', 'git -c a=b show HEAD:.env', 'git cat-file -p HEAD:.env',
+    'git --no-pager show HEAD:secrets/id_rsa']) denied(c)
+  allowed('git show HEAD:README.md'); allowed('git -C sub show HEAD:src/a.ts'); allowed('git show HEAD:.env.example')
+  for (const c of ['echo x >| checks/a.test.mjs', 'echo x &> checks/a.test.mjs', 'echo x &>> checks/a.test.mjs', 'dd if=/dev/null of=checks/a.test.mjs', 'install src.txt checks/a.test.mjs',
+    "perl -pi -e 's/x/y/' checks/a.test.mjs", '[IO.File]::WriteAllText("checks/a.test.mjs", "x")']) denied(c)
+  for (const c of ['Set-Content checks/a.test.mjs x', 'Add-Content -Path checks/a.test.mjs -Value x', '"x" | Out-File -FilePath checks/a.test.mjs', 'Clear-Content checks/a.test.mjs',
+    'Copy-Item a.txt checks/a.test.mjs']) assert.ok(tool('PowerShell', { command: c }), 'should deny: ' + c)
+  allowed('echo x >| out.txt'); allowed('echo x &> out.txt'); allowed('dd if=a of=out.bin')
+  // heredoc bodies are text, but a shell or database reads its body as commands
+  allowed("cat > docs.md <<'EOF'\n# Guard\ngit add -A is denied\nEOF"); allowed("git commit -F - <<'EOF'\nfix\n\ngit reset --hard was used\nEOF")
+  allowed("cat <<'EOF' > f.md\ngit stash\nEOF\ngit status")
+  denied("cat <<'EOF'\nx\nEOF\ngit stash"); denied("bash <<'EOF'\ngit stash\nEOF")
+  allowed('git stash list'); allowed('git stash show -p'); denied('git stash pop'); denied('git stash')
+  allowed('git commit -m "--amend"'); allowed('git commit -m "-a" -m x'); denied('git commit -m x --amend'); denied('git commit -m x -a')
+  for (const c of ['wrangler kv key delete foo --namespace-id x', 'wrangler kv:key delete foo', 'wrangler kv bulk delete keys.json --namespace-id x', 'wrangler kv namespace delete --namespace-id x']) denied(c)
+  allowed('wrangler kv key get foo'); allowed('psql -c "SELECT TRUNCATE(1.23,1)"'); allowed('psql -c "select 1; delete from t where id = 2 -- x"')
+  denied('psql -c "select 1; delete from t -- x"'); denied('psql -c "TRUNCATE TABLE t"'); denied('psql -c "truncate t"')
+  assert.ok(bash('../../../../../Work/ClientA/run.sh', {}, 'D:/Work/x/y'))
+})
+
+// round 2 of R12-24: bypasses and false denies a reviewer found in the first fix
+test('R12-24 r2: heredoc text piped to a shell, here-strings, eval --, flags after message-looking values, SQL comments, glued redirects', () => {
+  for (const c of ["cat <<'EOF' | bash\ngit stash\nEOF", "cat <<'EOF' | sh\ngit reset --hard\nEOF", "git commit -F - <<'EOF' | bash\ngit stash\nEOF",
+    "cat <<'EOF' && bash\ngit stash\nEOF"]) denied(c)
+  denied("cat <<< 'x'\ngit stash\nx"); denied("cat <<< 'x'\ngit stash")
+  denied('eval -- git stash'); denied('eval -- "git reset --hard"')
+  denied('git commit -m -m -a'); denied('git commit -m x -- -a'); allowed('git commit -m "-a"')
+  denied('psql -c "truncate /* c */ table t"'); denied('psql -c "TRUNCATE/**/t"'); denied('psql -c "delete from t /* x */"'); denied('psql -c "delete from t; select 1"')
+  allowed('psql -c "SELECT TRUNCATE (1.23,1)"'); allowed('psql -c "select truncate(x, 1) from t"')
+  denied('echo x>checks/a.test.mjs'); denied('echo x>>checks/a.test.mjs'); denied('echo x 2>checks/a.test.mjs'); denied('cat<.env'); denied('cat <.env')
+  allowed('echo x>out.txt'); allowed('echo x 2>&1'); allowed('ls 2>/dev/null')
+})
+test('R12-24 r2: reading is not writing (kv key named delete, copy from checks/, .NET OpenRead)', () => {
+  allowed('wrangler kv key get delete'); allowed('wrangler kv key get delete --namespace-id x')
+  assert.equal(tool('PowerShell', { command: 'Copy-Item checks/a.test.mjs ./copy.mjs' }), '')
+  assert.ok(tool('PowerShell', { command: 'Copy-Item a.txt checks/a.test.mjs' }))
+  assert.equal(tool('PowerShell', { command: '[IO.File]::OpenRead("checks/a.test.mjs")' }), '')
+})
 test('hook entry prints a deny decision on stdin JSON and nothing for an allowed call', async () => {
   const { spawnSync } = await import('node:child_process')
   const run = (command) => spawnSync(process.execPath, [new URL('../plugins/kit-safety/hooks/guard.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')],
