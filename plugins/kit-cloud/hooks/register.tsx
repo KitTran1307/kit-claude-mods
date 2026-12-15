@@ -97,10 +97,14 @@ async function pilotCli($: EngineInterface): Promise<string> {
   }
 }
 
-/** The kit-cloud-pilot version from install.json, '' when it does not say. */
+/** The kit-cloud-pilot version from install.json, '' when it does not say. Before 1.18.0 its `version` was a fixed
+ * 1.0.0, so the version folder of `root` wins when it names one. */
 async function pilotVersion($: EngineInterface): Promise<string> {
   try {
-    const v = (JSON.parse(String(await $.fs.read(`${await hubDir($)}/install.json`))) as { version?: unknown }).version
+    const j = JSON.parse(String(await $.fs.read(`${await hubDir($)}/install.json`))) as { version?: unknown; root?: unknown }
+    const fromRoot = /[\\/](\d+\.\d+\.\d+)[\\/]*$/.exec(String(j.root ?? ''))?.[1]
+    if (fromRoot) return fromRoot
+    const v = j.version
     return typeof v === 'string' && /^\d+\.\d+\.\d+/.test(v.trim()) ? v.trim().slice(0, 30) : ''
   } catch {
     return ''
@@ -208,6 +212,9 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
 }
 
 let waking = false
+/** take --hold/--ack (kit-cloud-pilot 1.18.0): what was taken survives this session closing before Claude got it. */
+const HOLD_PILOT = '1.18.0'
+let holdTakes: boolean | null = null
 /** Whether cloud-pilot's `take` answers here: null until asked, false for an old cloud-pilot without it. */
 let takeWorks: boolean | null = null
 /** The queue file as it stood when take last found nothing of this session's (only watch-found events): skip it. */
@@ -248,9 +255,14 @@ async function wake($: EngineInterface, sid: string, probe: boolean, list: Cloud
     if (!pending.length) {
       const file = `${await hubDir($)}/queue/${queueFileName(sid)}`
       const text = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
-      if (!probe && (!queueHasEvents(text) || text === idleQueue)) return
-      const r = await hub($, ['take'])
+      if (holdTakes === null) holdTakes = !olderThan((await pilotVersion($)) || '0.0.0', HOLD_PILOT)
+      // A held take this session never acked (it closed or reloaded first) is asked for again.
+      const held = holdTakes && (await $.fs.exists(file.replace(/\.json$/, '.held.json')))
+      if (!probe && !held && (!queueHasEvents(text) || text === idleQueue)) return
+      const r = await hub($, holdTakes ? ['take', '--hold'] : ['take'])
       if (r.missing) return
+      // Only a cloud-pilot without take turns the wake off; a timeout or a busy lock is tried again on the next tick.
+      if (r.ok === false && !pilotLacks(r)) return
       takeWorks = r.status === 'events' || r.status === 'settling' || r.status === 'empty'
       if (r.status === 'empty') idleQueue = text
       if (r.status !== 'events' || !Array.isArray(r.events)) return
@@ -271,6 +283,7 @@ async function wake($: EngineInterface, sid: string, probe: boolean, list: Cloud
       return
     }
     pending = rest
+    if (!pending.length && holdTakes) await hub($, ['take', '--ack'])
   } catch (err) {
     $.ui.log(`kit-cloud: wake failed: ${String(err)}`, { to: 'debug' })
   } finally {
@@ -293,7 +306,7 @@ function tell($: EngineInterface, text: string): void {
 }
 
 /** What the deployCheck command last said per merged session (deployKey), and when it was asked. */
-const deploys = new Map<string, { state: ReturnType<typeof deployResult>['state']; note: string; checkedMs: number }>()
+const deploys = new Map<string, { state: ReturnType<typeof deployResult>['state']; note: string; checkedMs: number; tries?: number }>()
 let checkingDeploys = false
 /** Whether every session was finished at the last refresh; null until the first one, which only seeds it. */
 let wasAllDone: boolean | null = null
@@ -301,8 +314,11 @@ let wasAllDone: boolean | null = null
 const pendingSince = new Map<string, number>()
 const toldNotDeployed = new Set<string>()
 
-/** A pending or unknown deploy is asked again after this long; deployed or nothing to deploy is final. */
+/** A pending or unknown deploy is asked again after this long, doubled for each same answer up to the cap; deployed or
+ * nothing to deploy is final. */
 const DEPLOY_RECHECK_MS = 2 * 60_000
+const DEPLOY_RECHECK_MAX_MS = 30 * 60_000
+export const recheckAfter = (tries = 1) => Math.min(DEPLOY_RECHECK_MS * 2 ** Math.max(0, tries - 1), DEPLOY_RECHECK_MAX_MS)
 /** Merged and still not deployed this long: said once (a deploy normally follows a merge within minutes). */
 export const DEPLOY_GRACE_MS = 15 * 60_000
 
@@ -373,8 +389,9 @@ async function deployNow($: EngineInterface, r: CloudRow, nowMs: number): Promis
     $.ui.log(`kit-cloud: deploy check did not run: ${String(err)}`, { to: 'debug' })
     res = { state: 'unknown', note: '' }
   }
-  const changed = deploys.get(deployKey(r))?.state !== res.state
-  deploys.set(deployKey(r), { ...res, checkedMs: nowMs })
+  const prev = deploys.get(deployKey(r))
+  const changed = prev?.state !== res.state
+  deploys.set(deployKey(r), { ...res, checkedMs: nowMs, tries: changed ? 1 : (prev?.tries ?? 1) + 1 })
   return changed
 }
 
@@ -393,7 +410,7 @@ async function checkDeploys($: EngineInterface, list: CloudRow[], nowMs: number)
   const due = list.filter(r => {
     if (!deployCheckable(r)) return false
     const k = deploys.get(deployKey(r))
-    return !k || ((k.state === 'pending' || k.state === 'unknown') && nowMs - k.checkedMs >= DEPLOY_RECHECK_MS)
+    return !k || ((k.state === 'pending' || k.state === 'unknown') && nowMs - k.checkedMs >= recheckAfter(k.tries))
   }).slice(0, 5)
   if (!due.length) return
   checkingDeploys = true
@@ -672,6 +689,7 @@ export const register: Register = (on, options) => {
       interactive = (e as { isInteractive?: boolean }).isInteractive !== false
       entrypoint = clean(await $.env.get('CLAUDE_CODE_ENTRYPOINT'))
       takeWorks = null
+      holdTakes = null
       idleQueue = ''
       lastQuestions = null
       pending = [] // a new session (or /clear): what the last one could not hand over was its own

@@ -1,5 +1,18 @@
 # Changelog
 
+## kit-cloud 2.17.0, kit-cloud-pilot 1.18.0
+
+- **kit-cloud no longer loses cloud news when a session closes at the wrong moment.** With kit-cloud-pilot 1.18.0 the
+  band takes news with `take --hold` and confirms it only after Claude got it; news taken by a session that closed,
+  was cleared or reloaded first comes back on the next take.
+- **One slow or failed take no longer turns wake-ups off** for the rest of the session; it is tried again on the next
+  tick. Only a cloud-pilot that has no `take` turns them off.
+- **The deploy check backs off.** A check that keeps saying "pending" or "unknown" is asked again after 2, 4, 8... up
+  to 30 minutes instead of every 2 minutes.
+- `/cloud doctor` reads cloud-pilot's real version (it warned about 1.0.0 on new installs).
+- kit-cloud-pilot 1.18.0: GitHub hiccups no longer break a poll, fewer pointless "stalled" wake-ups, smaller state,
+  clearer start failures on Windows. Details in its own changelog.
+
 ## kit-cloud-pilot 1.17.0
 
 - **Cloud news reaches only the session that started the cloud session.** Other Claude sessions open on the same
