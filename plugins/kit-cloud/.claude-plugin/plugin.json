@@ -1,7 +1,7 @@
 {
   "name": "kit-cloud",
   "displayName": "Kit Cloud",
-  "version": "2.15.2",
+  "version": "2.16.0",
   "description": "See your Claude Code cloud sessions above the prompt: working, asking, PR open, CI failed or silent, with a link to each. The band for kit-cloud-pilot, which tracks them.",
   "author": {
     "name": "Kit Tran",
@@ -41,6 +41,12 @@
       "type": "boolean",
       "title": "Show the band",
       "description": "Draw the cloud band above the prompt. Off keeps /cloud.",
+      "default": true
+    },
+    "showEmpty": {
+      "type": "boolean",
+      "title": "Show the band with no sessions",
+      "description": "With no cloud session to list, keep one quiet line (\"no cloud sessions running\") so the band is always there. Off hides the band until a session appears.",
       "default": true
     },
     "notifications": {

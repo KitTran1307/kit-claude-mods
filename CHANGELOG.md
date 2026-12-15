@@ -1,5 +1,9 @@
 # Changelog
 
+## kit-cloud 2.16.0
+
+- **The band is always there.** With no cloud session to list, it keeps one quiet line, `✻ Cloud  no cloud sessions running   /cloud`, instead of disappearing, so it never looks uninstalled. Turn it off with the new `showEmpty` option.
+
 ## kit-cloud 2.15.2, kit-safety 2.0.1
 
 - **kit-safety now looks through `eval`**: `eval "git stash"` and the like were let through.

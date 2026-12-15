@@ -25,6 +25,8 @@ type Settings = {
   scope: ScopeMode
   autoWatch: boolean
   showBand: boolean
+  /** With no session to list, keep one quiet line so the band never seems gone. */
+  showEmpty: boolean
   notifications: boolean
   notifyInSession: boolean
   wakeSession: boolean
@@ -42,6 +44,7 @@ export function settingsFrom(options: PluginOptions | undefined): Settings {
     scope,
     autoWatch: flag(o.autoWatch, true),
     showBand: flag(o.showBand, true),
+    showEmpty: flag(o.showEmpty, true),
     notifications: flag(o.notifications, true),
     notifyInSession: flag(o.notifyInSession, true),
     wakeSession: flag(o.wakeSession, true),
@@ -782,8 +785,26 @@ async function openPlan($: EngineInterface, e: any, list: CloudRow[], noteRows: 
 
 async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any>) {
   const list = await read($, rows)
-  if (!settings.showBand || e.props.hasSurvey || list.length === 0) return { tree: await next(e), used: 0 }
+  if (!settings.showBand || e.props.hasSurvey || (list.length === 0 && !settings.showEmpty)) return { tree: await next(e), used: 0 }
   const { Box, Button, Link, Text } = $.ui.resolve(e)
+  if (list.length === 0) {
+    const quiet = (await read($, ghProblem)) || (await read($, noWaiter))
+    const cols = Number(e.props.bodyColumns) || 100
+    const noteLine = quiet ? `  ⚠ ${quiet}` : ''
+    const noteRows = quiet ? wrappedRows(`${noteLine} `, cols) : 0
+    return {
+      tree: (
+        <Box flexDirection="column">
+          <Box key="cloud-empty">
+            <Text color="claude" bold>{t.bandName}</Text>
+            <Text color="subtle">{`  ${fit(t.noSessions, Math.max(8, cols - [...t.bandName].length - 3)).trimEnd()}`}</Text>
+          </Box>
+          {quiet ? <Text key="note" color="warning" wrap="wrap">{noteLine}</Text> : null}
+        </Box>
+      ),
+      used: 1 + noteRows,
+    }
+  }
   const isOpen = await read($, expanded)
   // Something wrong with the hub or GitHub: one note, in plain words.
   const note = (await read($, ghProblem)) || (await read($, stale)) || (await read($, noWaiter))

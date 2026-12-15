@@ -11,6 +11,7 @@ export type ChangeKind = 'asking' | 'ci-failed' | 'pr' | 'finished' | 'silent' |
 export type Strings = {
   // Band
   bandName: string
+  noSessions: string
   hide: string
   showSessions: string
   openLink: string
@@ -157,6 +158,7 @@ export const changeText = (t: Strings, kind: ChangeKind, row: { title: string; r
 
 const en: Strings = {
   bandName: '✻ Cloud',
+  noSessions: 'no cloud sessions running   /cloud',
   hide: 'Hide ‹',
   showSessions: 'Show ›',
   openLink: 'Open ↗',
@@ -299,6 +301,7 @@ const en: Strings = {
 
 const vi: Strings = {
   bandName: '✻ Cloud',
+  noSessions: 'chưa có phiên cloud nào đang chạy   /cloud',
   hide: 'Ẩn ‹',
   showSessions: 'Xem ›',
   openLink: 'Mở ↗',

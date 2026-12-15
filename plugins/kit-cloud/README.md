@@ -88,6 +88,7 @@ Set them in `/config` (the plugin's rows), or in `~/.claude/settings.json` under
 | `scope` | `session` | `session`: only the cloud sessions this Claude session started or took over · `account+repo`: this account's sessions in this repo · `repo`: every account's in this repo · `all` |
 | `autoWatch` | `true` | Watch the current GitHub repo for new `claude/*` branches |
 | `showBand` | `true` | Draw the band (off keeps `/cloud`) |
+| `showEmpty` | `true` | With no session to list, keep one quiet line instead of hiding the band |
 | `notifications` | `true` | System notification from the cloud-pilot hub when a session needs you and **no** Claude session is open for it (applies to tracks registered after you change it) |
 | `notifyInSession` | `true` | While a Claude session **is** open, show a message and a notification when a cloud session starts asking a question (local Claude answers it, and asks you only when it must), opens a PR, fails CI, goes silent or finishes. Nothing is replayed when a session starts or reloads. |
 | `wakeSession` | `true` | Hand Claude in this session the news of the cloud sessions it started (a question, a PR, a merge, a CI failure, silence, nothing pushed 20 minutes after the start) as a message from kit-cloud, once Claude is idle. The message opens with a "To do:" line (only what needs an action, or "nothing, information only"), then the events as JSON: each track's repo, branch, link and title once in `tracks`, repeats of one kind on one track collapsed into the newest (`times`, `first_at`), a question never cut. Branches found by watching are not sent: they were not started here. Off: Claude hears only while it runs `cloud-pilot wait`. Needs kit-cloud-pilot 1.4.0 or later (older versions: nothing is sent). |
@@ -110,8 +111,8 @@ started them. cloud-pilot's own settings are environment variables (see its [REA
 
 ## Troubleshooting
 
-- **No band**: nothing is tracked for this account and repo in the last 24 hours (try `/cloud all`), `showBand` is off,
-  or a survey is open. `/cloud doctor` checks node and gh.
+- **No band**: `showBand` is off, `showEmpty` is off and nothing is tracked for this account and repo in the last 24
+  hours (try `/cloud all`), or a survey is open. `/cloud doctor` checks node and gh.
 - **"cloud-pilot stopped … (status may be old)"**: the hub process ended. Any `/cloud track` or `/cloud watch` restarts it.
 - **"no cloud-pilot wait running for N tracked sessions"**: this session owns live tracks but nothing waits for their
   events (the background wait ended or was killed, e.g. for low memory). Ask Claude to start `cloud-pilot wait` again;
