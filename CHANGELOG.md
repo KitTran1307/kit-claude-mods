@@ -1,5 +1,11 @@
 # Changelog
 
+## kit-cloud-pilot 1.17.0
+
+- **Cloud news reaches only the session that started the cloud session.** Other Claude sessions open on the same
+  repository are no longer woken about cloud work they never started; while the starting session is closed its news
+  waits for it and you get a desktop notification. Details in kit-cloud-pilot's own changelog.
+
 ## kit-cloud 2.16.0
 
 - **The band is always there.** With no cloud session to list, it keeps one quiet line, `✻ Cloud  no cloud sessions running   /cloud`, instead of disappearing, so it never looks uninstalled. Turn it off with the new `showEmpty` option.
