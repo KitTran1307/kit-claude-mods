@@ -1,5 +1,28 @@
 # Changelog
 
+## kit-cloud-pilot 1.21.0, kit-cloud 2.19.0
+
+**kit-cloud-pilot**
+
+- **A cloud session can suggest the next one.** It writes a `NEXT-SESSION` line in its pull request; once that is merged or
+  done, your local Claude gets a `follow-up` event and starts it, does it on your machine or asks you. Limits stop chains
+  (2 deep, 2 per pull request, 6 in 24 hours) and survive restarts. `cloud-pilot follow-ups` lists them,
+  `dismiss --follow-up <id>` closes one, `start` and `track` take `--parent <track id>`, and `status` shows the depth.
+- **A silent session is told once to carry on** before your local session is woken for it. Off with `CLOUD_PILOT_NUDGE=0`.
+- **A stand-in for a closed session (off by default).** With `CLOUD_PILOT_LEAD=1` an urgent event that waited 30 minutes for a
+  session you closed is handled by one `claude -p` run, with your own permission settings and a daily limit. It ends when
+  you open that session again; what it leaves to you is in a notification, in `status` and with the event.
+- **`cloud-pilot hub ensure`** starts the hub after a restart of the computer when sessions are still tracked, for a job at logon.
+
+**kit-cloud**
+
+- **Next sessions your cloud sessions suggest show in the band.** A finished session that names a next step gets its own
+  group, "Next session suggested, local Claude decides", until it is started or dismissed.
+- **Claude is told what to do with one:** message the same session, start it, do it on this machine or ask you. A
+  suggestion over cloud-pilot's limits always goes to you. Needs kit-cloud-pilot 1.21.0; with an older one nothing changes.
+- The message to Claude also says when a silent session was already told once to go on, and how a stand-in session did
+  with an event while yours was closed: still at work, done or not finished.
+
 ## kit-cloud-pilot 1.20.0, kit-cloud 2.18.3, kit-todos 1.8.2
 
 **kit-cloud-pilot**

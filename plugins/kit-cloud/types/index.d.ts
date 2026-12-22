@@ -22,6 +22,8 @@ export type CloudRow = {
   ready?: boolean
   /** Not ready and untouched for a while: the band no longer says the cloud is at work. */
   quiet?: boolean
+  /** Next sessions it suggested that nobody started or dismissed yet. */
+  followUps?: number
   /**
    * A merged session's deploy, from the `deployCheck` command: not deployed yet, deployed, or nothing to deploy.
    * Absent when no check is set or it could not tell.

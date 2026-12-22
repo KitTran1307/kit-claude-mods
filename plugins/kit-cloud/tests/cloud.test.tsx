@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { charWidth, charsOf, fit, fitDetail, fromHub, ghSlug, githubNote, groupOf, pilotLacks, pipeline, watchLost } from '../hooks/status'
+import { allDone, charWidth, charsOf, fit, fitDetail, fromHub, ghSlug, githubNote, groupOf, headline, pilotLacks, pipeline, wakeBatch, watchLost } from '../hooks/status'
 import { STRINGS } from '../hooks/i18n'
 
 const NOW = 1_794_210_000_000
@@ -365,4 +365,26 @@ test('GitHub remotes and errors', async () => {
   for (const remote of ['https://gitlab.com/acme/shop.git', 'https://notgithub.com/acme/shop', 'https://github.com.example.org/acme/shop', 'https://github.com-evil.example/acme/shop', 'https://user@github.com-evil.example/acme/shop', '']) expect(ghSlug(remote)).toBe('')
   expect(githubNote('gh: API rate limit exceeded for user ID 1. (HTTP 403)')).toBe(STRINGS.en.ghLimited)
   expect(githubNote('gh: Resource not accessible (HTTP 403)')).toBe(STRINGS.en.ghNoAccess)
+})
+
+test('a finished session with an open follow-up waits for local Claude; one still at work does not show it', () => {
+  const at = (over: Record<string, unknown>) => fromHub(row({ state: 'done', detail: 'merged #7', pr: 7, followUps: 1, ...over }) as never)
+  expect([groupOf(at({})), pipeline(at({})).turn, allDone([at({})])]).toEqual(['follow', 'local', false])
+  expect(headline([at({})])[0]!.text).toBe('1 with a next step')
+  expect([groupOf(at({ state: 'working' })), groupOf(at({ followUps: 0 }))]).toEqual(['running', 'finished'])
+  expect(Object.keys(STRINGS.vi.group)).toEqual(Object.keys(STRINGS.en.group))
+})
+
+test('follow-ups in the wake message: two of one PR stay two, each with what to do', () => {
+  const e = (slug: string, over = {}) => ({ kind: 'follow-up', trackId: 't', repo: 'acme/shop', pr: 7, slug, allowed: true, local: false, ...over })
+  const { text } = wakeBatch([e('one-more'), e('needs-mac', { local: true }), e('too-many', { allowed: false }), { kind: 'stalled', trackId: 't', idle_min: 90, nudge: { sent: true }, stand_in: { state: 'done' } },
+    { kind: 'ready-to-merge', trackId: 'u', pr: 8, stand_in: { state: 'running' } }, { kind: 'ready-to-merge', trackId: 'v', pr: 9, stand_in: { state: 'failed', why: 'stopped' } }])
+  expect(text).toContain('To do: weigh 3 suggested follow-ups (acme/shop#7); silent')
+  const todo = (JSON.parse(text.slice(text.indexOf('{'))) as { events: Array<{ todo: string }> }).events.map(x => x.todo)
+  expect(todo[0]).toContain('--parent')
+  expect(todo[1]).toContain('this machine')
+  expect(todo[2]).toContain('ask the person')
+  expect(todo[3]).toMatch(/stand-in session worked.*left them.*already told once/)
+  expect(todo[4]).toMatch(/at work.*none running.*review and merge/)
+  expect(todo[5]).toMatch(/did not finish.*review and merge/)
 })

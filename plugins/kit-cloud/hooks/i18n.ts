@@ -21,9 +21,10 @@ export type Strings = {
   needsYou: (n: number) => string
   nothingNeedsYou: string
   inReview: (n: number) => string
-  group: Record<'needs' | 'answer' | 'merge' | 'deploy' | 'running' | 'review' | 'finished', string>
+  group: Record<'needs' | 'answer' | 'merge' | 'deploy' | 'follow' | 'running' | 'review' | 'finished', string>
   // Deploy (the deployCheck option)
   toDeploy: (n: number) => string
+  toFollow: (n: number) => string
   toMerge: (n: number) => string
   toAnswer: (n: number) => string
   allFinished: string
@@ -173,8 +174,9 @@ const en: Strings = {
   needsYou: n => `${n} need${n === 1 ? 's' : ''} you`,
   nothingNeedsYou: 'Nothing needs you',
   inReview: n => `${n} in review`,
-  group: { needs: 'Needs you', answer: 'Asking, local Claude answers', merge: 'Ready, local Claude merges', deploy: 'Merged, awaiting deploy', running: 'Working', review: 'In review', finished: 'Finished' },
+  group: { needs: 'Needs you', answer: 'Asking, local Claude answers', merge: 'Ready, local Claude merges', deploy: 'Merged, awaiting deploy', follow: 'Next session suggested, local Claude decides', running: 'Working', review: 'In review', finished: 'Finished' },
   toDeploy: n => `${n} awaiting deploy`,
+  toFollow: n => `${n} with a next step`,
   toMerge: n => `${n} to merge`,
   toAnswer: n => `${n} to answer`,
   allFinished: '✓ All finished',
@@ -321,8 +323,9 @@ const vi: Strings = {
   needsYou: n => `${n} cần bạn`,
   nothingNeedsYou: 'Không có gì cần bạn',
   inReview: n => `${n} chờ duyệt`,
-  group: { needs: 'Cần bạn', answer: 'Cloud hỏi, Claude local trả lời', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chờ deploy', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
+  group: { needs: 'Cần bạn', answer: 'Cloud hỏi, Claude local trả lời', merge: 'Sẵn sàng, Claude local gộp', deploy: 'Đã gộp, chờ deploy', follow: 'Gợi ý phiên tiếp, Claude local quyết', running: 'Đang làm', review: 'Chờ duyệt', finished: 'Đã xong' },
   toDeploy: n => `${n} chờ deploy`,
+  toFollow: n => `${n} có việc tiếp`,
   toMerge: n => `${n} chờ gộp`,
   toAnswer: n => `${n} chờ trả lời`,
   allFinished: '✓ Tất cả đã xong',
