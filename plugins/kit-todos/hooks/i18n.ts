@@ -126,7 +126,7 @@ const en = {
     memoriesUnknownFix: 'Nothing needed: the band simply shows no memory.',
     settingsAllOn: 'the band, memories and suggestions are all on',
     settingsOff: (names: string) => `turned off: ${names}`,
-    settingsOffFix: 'Turn them back on in the plugin options (claude plugin configure kit-todos) if you want them.',
+    settingsOffFix: 'Turn them back on in the plugin options (claude plugin configure kit-todos@kit-claude-mods) if you want them.',
     languageIs: (lang: string, setting: string) => `${lang} (option: ${setting})`,
   },
 
@@ -255,7 +255,7 @@ const vi: Strings = {
     memoriesUnknownFix: 'Không cần làm gì: chỉ là sẽ không hiện ghi nhớ nào.',
     settingsAllOn: 'khung việc phía trên ô nhập, ghi nhớ và gợi ý đều đang bật',
     settingsOff: names => `đang tắt: ${names}`,
-    settingsOffFix: 'Bật lại trong tùy chọn plugin (claude plugin configure kit-todos) nếu bạn muốn.',
+    settingsOffFix: 'Bật lại trong tùy chọn plugin (claude plugin configure kit-todos@kit-claude-mods) nếu bạn muốn.',
     languageIs: (lang, setting) => `${lang} (tùy chọn: ${setting})`,
   },
 

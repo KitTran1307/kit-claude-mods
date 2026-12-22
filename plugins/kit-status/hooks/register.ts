@@ -2,7 +2,7 @@ import type { EngineInterface, Register, SessionState } from 'claude-code'
 
 export type Status = 'run' | 'wait' | 'ask' | 'done'
 const DOT: Record<Status, string> = { run: '🔵', wait: '⏳', ask: '🟠', done: '✅' }
-const SERVER = 'ccd_session_mgmt'
+const SERVER = 'ccd_session_mgmt' // the desktop app's own server: no other surface has it
 // A background command that never ends (a dev server) stops counting after this long.
 export const STALE_MS = 2 * 60 * 60 * 1000
 // Subagent states that will still wake the session.
@@ -40,9 +40,19 @@ let staleTimer: { cancel: () => void } | undefined
 
 const wanted = (): Status => (isWaiting ? 'ask' : base)
 
+// Asked first: a call to a missing tool leaves a failure in the log every turn.
+async function inDesktopApp($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.tool.list()).some(tool => tool.name === `mcp__${SERVER}__get_session`)
+  } catch {
+    return true // a Claude Code that cannot list its tools: the call itself tells
+  }
+}
+
 async function put($: EngineInterface): Promise<void> {
   const status = wanted()
   if (isDeclined || status === last) return
+  if (!(await inDesktopApp($))) return // or not reachable yet: the next change asks again
   try {
     const got = await $.mcp.call(SERVER, 'get_session', { session_id: 'self' })
     const text = got.content.map(c => (c.type === 'text' ? c.text : '')).join('')
@@ -59,7 +69,7 @@ async function put($: EngineInterface): Promise<void> {
     }
     last = status
   } catch {
-    // No desktop app here (terminal, cloud), or not reachable yet: the next change tries again.
+    // Not reachable yet: the next change tries again.
   }
 }
 

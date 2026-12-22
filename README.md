@@ -110,7 +110,9 @@ open an issue instead. For security problems, follow [SECURITY.md](SECURITY.md) 
 
 ## Development
 
-Each plugin is a Claude Code hooks module (`hooks/register.tsx`). `npm run check` type-checks them, runs `claude plugin validate` and the tests.
+Each plugin is a Claude Code hooks module (`hooks/register.tsx`). After `npm ci`, `npm run check` type-checks
+them, runs `claude plugin validate` and the tests. It needs the `claude` command; the type check is skipped until the
+types below are there.
 
 ```
 claude --plugin-dir plugins/kit-todos         # run a plugin from this folder in one session
@@ -118,8 +120,8 @@ claude plugin validate plugins/kit-todos      # what the engine sees and would r
 claude plugin test plugins/kit-safety         # a plugin's own tests, where it has them
 ```
 
-Claude Code writes the engine's type definitions into `plugins/<name>/.claude-plugin/types/` the first time it loads a
-plugin from a folder (gitignored); after that `npx -p typescript tsc -p plugins/<name>` type-checks it.
+Claude Code writes the engine's type definitions into `plugins/<name>/.claude-plugin/types/` (gitignored) when you open an
+interactive session with that plugin's `--plugin-dir`, not with `claude -p`; one plugin's copy serves all of them in `npm run check`.
 
 ## License
 

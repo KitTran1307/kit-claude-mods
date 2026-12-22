@@ -3,8 +3,8 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { TestBody } from 'claude-code/testing'
 
 // The engine and the desktop app's session tools, as far as the dot needs them.
-function rig(on: On, opts: { agents?: { status: string }[]; failures?: number; declines?: boolean } = {}) {
-  const app = { title: 'My session', reads: 0, failures: opts.failures ?? 0 }
+function rig(on: On, opts: { agents?: { status: string }[]; failures?: number; declines?: boolean; tools?: string[] | 'unknown' } = {}) {
+  const app = { title: 'My session', reads: 0, tools: opts.tools ?? ['mcp__ccd_session_mgmt__get_session'], failures: opts.failures ?? 0 }
   const clock = mock.clock(on, { now: 1000 })
   const says = (text: string, isError = false) => ({ value: { content: [{ type: 'text' as const, text }], isError } })
   on('mcp.call', (_, e) => {
@@ -16,6 +16,10 @@ function rig(on: On, opts: { agents?: { status: string }[]; failures?: number; d
     if (opts.declines) return says('declined', true)
     app.title = String((e.args as { title?: string }).title)
     return says('ok')
+  })
+  on('tool.list', () => {
+    if (app.tools === 'unknown') throw new Error('no such call')
+    return { value: app.tools.map(name => ({ name, description: '', mcp: true })) as never }
   })
   on('agent.list', () => ({ value: (opts.agents ?? []) as never }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -158,6 +162,22 @@ test('one failed title call does not turn the dot off', async ($, on) => {
   await start($)
   await end($, 'ok.')
   expect(app.title).toBe('✅ My session')
+})
+
+test('outside the desktop app its tool is never called; it is once the app is connected', async ($, on) => {
+  const { app } = rig(on, { tools: ['Bash', 'mcp__other__get_session'] })
+  await start($)
+  await end($, 'ok.')
+  expect(app.reads).toBe(0)
+  app.tools = ['mcp__ccd_session_mgmt__get_session']
+  await start($, 't2')
+  expect(app.title).toBe('🔵 My session')
+})
+
+test('a Claude Code that cannot list its tools still gets the dot', async ($, on) => {
+  const { app } = rig(on, { tools: 'unknown' })
+  await start($)
+  expect(app.title).toBe('🔵 My session')
 })
 
 test('a declined rename is not tried again', async ($, on) => {

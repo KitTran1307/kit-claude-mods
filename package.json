@@ -6,8 +6,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "node scripts/typecheck.mjs && node scripts/plugins.mjs validate && node scripts/plugins.mjs test && node scripts/private.mjs release/check-pins.mjs . && npm run core",
-    "core": "node --test checks/guard.test.mjs checks/terminal.test.mjs",
+    "check": "node scripts/typecheck.mjs && node scripts/plugins.mjs validate && node scripts/plugins.mjs test && node scripts/private.mjs release/check-pins.mjs . && node scripts/private.mjs release/lib.test.mjs && npm run core",
+    "core": "node --test checks/guard.test.mjs checks/terminal.test.mjs checks/links.test.mjs",
     "smoke": "node checks/smoke.mjs",
     "verify:changed": "npm run check",
     "ship": "node scripts/private.mjs release/release.mjs check --repo ."

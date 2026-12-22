@@ -1,5 +1,23 @@
 # Changelog
 
+## kit-cloud 2.18.2, kit-cloud-pilot 1.19.1, kit-status 1.1.1, kit-todos 1.8.1, kit-agents 1.0.3, kit-notify 1.1.1
+
+**kit-cloud, kit-cloud-pilot**
+
+- **A cloud session that went silent says so.** It stands under "Needs you" with the length of the silence, also when it
+  left a draft pull request, and in a narrow terminal the length stays readable. A quiet draft no longer counts as at
+  work, and a session that comes back is not announced as a new pull request.
+- **No more wrong blame.** When a cloud session pushes nothing, the band says the cause is unknown and how long the
+  account pauses, not that your GitHub connection lapsed.
+- Branches that hold nothing of their own are no longer listed as sessions.
+
+**kit-status** - No more failed-call lines in the debug log outside the desktop app.
+
+**kit-todos, kit-agents** - The doctor names the configure command that works (`kit-todos@kit-claude-mods`). The
+kit-todos README says that all your Claude Code profiles share one list.
+
+**kit-notify** - README cleanup.
+
 ## kit-cloud 2.18.1, quota-coach 1.1.1
 
 - The plugins' own tests now pass on Linux, macOS and slow machines too. Nothing changes in how they work.

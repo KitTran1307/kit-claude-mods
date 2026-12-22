@@ -9,12 +9,6 @@ and sends them one at a time, and sums up what happened when you come back.
 | **A queue for your next prompts** | While Claude works, put prompts in a list above the prompt box: numbered, a **×** button on each, **Send the first now**, **Pause** and **Clear all**. When Claude is free and you are not typing, the next one is sent, one at a time. |
 | **A welcome-back card** | Come back after 10 minutes or more and something happened: "While you were away 25 min: 2 tasks done, 1 question waiting", one line each, with a **Dismiss** button. |
 
-Screenshot description: the terminal with Claude mid-task and a rounded box above the prompt titled "Queue · 3 prompts
-sent one at a time when Claude is free", three numbered rows each ending in a **×**, and the buttons *Send the first
-now*, *Pause*, *Clear all* and *Queue what I typed* underneath; below it a second box, "Welcome back · away 25 min
-(13:40 → 14:05)", with the summary line, two green check rows and one orange question row. Real screenshots come with
-the first release.
-
 ## Install
 
 ```

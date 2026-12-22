@@ -4,10 +4,10 @@
 // The Claude Code type declarations (claude-code, claude-code-tools, claude-code-mcp) are written by Claude Code itself
 // into plugins/<name>/.claude-plugin/types when it loads a plugin; they are not in git, and some plugins have never
 // been loaded on this machine or hold an older copy. So one copy is used for all of them: the folder named by KIT_CC_TYPES
-// when it is set, else the newest found in any plugin. With none present the check FAILS (it never passes by skipping);
-// load a plugin once in Claude Code, or set KIT_CC_TYPES.
+// when it is set, else the newest found in any plugin. A fresh clone has none: the check says so and is skipped, except
+// with --require (the release gate) or KIT_CC_TYPES set, where missing types FAIL it.
 //
-// Usage: node scripts/typecheck.mjs [plugin ...]
+// Usage: node scripts/typecheck.mjs [--require] [plugin ...]
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -18,7 +18,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pluginsDir = join(root, 'plugins');
 const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
 const names = readdirSync(pluginsDir).filter((n) => existsSync(join(pluginsDir, n, 'tsconfig.json')));
-const wanted = process.argv.slice(2);
+const args = process.argv.slice(2);
+const wanted = args.filter((a) => a !== '--require');
 
 function typesDirs() {
   const named = process.env.KIT_CC_TYPES;
@@ -29,9 +30,12 @@ const mtime = (d) => statSync(join(d, 'claude-code', 'index.d.ts')).mtimeMs;
 const types = typesDirs().sort((a, b) => mtime(b) - mtime(a))[0];
 
 if (!types) {
-  console.error(process.env.KIT_CC_TYPES
-    ? 'typecheck: FAILED, the folder in KIT_CC_TYPES holds no Claude Code type declarations'
-    : 'typecheck: FAILED, no Claude Code type declarations found (Claude Code writes them when it loads a plugin; or set KIT_CC_TYPES)');
+  if (process.env.KIT_CC_TYPES) console.error('typecheck: FAILED, the folder in KIT_CC_TYPES holds no Claude Code type declarations');
+  else {
+    const how = 'start `claude --plugin-dir plugins/kit-status` once and Claude Code writes them';
+    if (!args.includes('--require')) { console.log('typecheck: skipped, no Claude Code type declarations here yet (' + how + ')'); process.exit(0); }
+    console.error('typecheck: FAILED, no Claude Code type declarations found (' + how + ', or set KIT_CC_TYPES)');
+  }
   process.exit(1);
 }
 if (!existsSync(tsc)) {

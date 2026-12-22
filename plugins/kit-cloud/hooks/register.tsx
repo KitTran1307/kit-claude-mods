@@ -8,7 +8,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { CloudRow } from '../types'
 import { STRINGS, changeText, languageFromSetting, languageOption } from './i18n'
 import type { LanguageOption, Strings } from './i18n'
-import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch, watchLost } from './status'
+import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fitDetail, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch, watchLost } from './status'
 import type { BandLine, Check, HubRow, PilotQuestion, Scope, ScopeMode, Snapshot } from './status'
 
 const rows = atom({ plugin: 'kit-cloud', key: 'rows' } as const, [] as CloudRow[], { shape: 'rows-1' })
@@ -224,7 +224,7 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     await update($, noWaiter, waiterShown)
     // The first of this band's repos whose last poll failed, said plainly (sign in, install gh, offline...).
     const failing = [...new Set(mine.filter(r => r.active).map(r => r.repo))].map(repo => file.errors?.[repo]).find(Boolean)
-    // A GitHub poll failing here first; else this account set aside by cloud-pilot (its sessions cannot push).
+    // A GitHub poll failing here first; else this account set aside by cloud-pilot (a session of it pushed nothing).
     await update($, ghProblem, () => githubNote(failing, t) || asideNote(file.accounts, scope?.account, t))
     if (settings.notifyInSession) {
       announce($, happened)
@@ -892,11 +892,16 @@ function foldedPipelines(Text: any, Box: any, e: any, list: CloudRow[], cols: nu
   const fitN = legend ? n : list.length <= room ? list.length : Math.max(1, room - 1)
   const { shown, hidden: rest } = pipelineRows(list, fitN)
   const plans = shown.map(r => ({ r, p: pipeline(r, t) }))
-  const stepText = (s: { mark: string; word?: string }) => (s.word ? `${s.mark} ${s.word}` : s.mark)
-  const stepsW = Math.max(...plans.map(({ p }) => [...p.steps.map(stepText).join(' → ')].length), [...t.stepsLegend].length)
+  let words = true
+  const stepText = (s: { mark: string; word?: string }) => (words && s.word ? `${s.mark} ${s.word}` : s.mark)
+  const widest = () => Math.max(...plans.map(({ p }) => [...p.steps.map(stepText).join(' → ')].length), [...t.stepsLegend].length)
   const turnW = Math.max(0, ...plans.map(({ p }) => (p.turn ? [...t.turn[p.turn]].length : 0)))
-  // The narrowest line (number, an 8-column title, the steps) must fit, else Ink wraps it and the band outgrows maxRows.
-  if (cols < 3 + 6 + 8 + 2 + stepsW) return { lines: [], used: 0 }
+  // The narrowest line (number, an 8-column title, the steps) must fit, else Ink wraps it and the band outgrows maxRows:
+  // the words after the marks go first, then the lines.
+  const least = 3 + 6 + 8 + 2
+  if (cols < least + widest()) words = false
+  const stepsW = widest()
+  if (cols < least + stepsW) return { lines: [], used: 0 }
   const withTurn = cols - (3 + 6 + 8 + 2 + stepsW + 3 + turnW) >= 0
   const titleW = Math.max(8, Math.min(30, cols - 3 - 6 - 2 - stepsW - (withTurn && turnW ? 3 + turnW : 0) - 1))
   const lines: any[] = legend ? [<Text key="pipe-legend" color="subtle">{`   ${' '.repeat(6 + titleW + 2)}${t.stepsLegend}`}</Text>] : []
@@ -1022,7 +1027,7 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
         <Text color={m.color} bold>{`${m.mark} `}</Text>
         {ctxW ? <Text color="subtle">{`${fit(ctx, ctxW)} `}</Text> : null}
         <Text>{`${fit(withRepo ? r.title : shortTitle(r.title, r.repo), titleW)} `}</Text>
-        <Text color={l.key === 'needs' ? 'claude' : l.key === 'deploy' || l.key === 'merge' ? 'warning' : 'inactive'}>{`${fit(r.detail, detailW)} `}</Text>
+        <Text color={l.key === 'needs' ? 'claude' : l.key === 'deploy' || l.key === 'merge' ? 'warning' : 'inactive'}>{`${fitDetail(r.detail, detailW)} `}</Text>
         {showAge ? <Text color="subtle">{`${agoText(r.startedEpoch, nowEpoch).padStart(5)}  `}</Text> : null}
         {r.url ? <Link href={r.url}>{t.openLink}</Link> : null}
       </Box>

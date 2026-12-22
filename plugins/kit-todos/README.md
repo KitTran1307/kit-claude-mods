@@ -3,7 +3,8 @@
 A to-do band for Claude Code. When you open a session it shows the open tasks of the project you are in, most
 urgent first, in a band above the prompt. One press hands a task to Claude ("Do it now"), drafts it into the prompt
 ("Draft"), hides the band for the day ("Hide today") or opens a full list ("Open list"). The tasks live in one plain
-JSON file you control, shared by every project and every Claude Code surface on your machine. The same plugin adds
+JSON file you control, shared by every project, every Claude Code surface and every Claude Code profile
+(`CLAUDE_CONFIG_DIR`) on your machine. The same plugin adds
 a `/todo` command, a pane with the whole list, a task count in the status line, and the project's latest memory.
 Claude can also suggest follow-up tasks for you to add or dismiss, and the whole interface can be in Vietnamese.
 
@@ -71,7 +72,7 @@ The plugin is active in the session you installed it from, and in every session 
 
 | Option | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `todosFile` | string | `~/.claude/kit-todos/todos.json` | The JSON file that holds your tasks. `~` and `~/` mean your home folder, a relative path is taken from your home folder, and both `/` and `\` work. A missing file is an empty list; the first `/todo add` creates it. |
+| `todosFile` | string | `~/.claude/kit-todos/todos.json` | The JSON file that holds your tasks. `~` and `~/` mean your home folder, a relative path is taken from your home folder, and both `/` and `\` work. A missing file is an empty list; the first `/todo add` creates it. All your profiles (`CLAUDE_CONFIG_DIR`) share this one list, so `/todo add` in one shows in the others; for a separate list, set another path in that profile. |
 | `soonDays` | number | `2` | A task due within this many days is "Due soon". Whole number from 0 to 30; anything else becomes 2. |
 | `showBand` | boolean | `true` | `false` never draws the band. The `/todo` command, the pane and the count in the status line keep working. |
 | `showMemories` | boolean | `true` | Show the project's newest memory in the band and the latest ones in the pane. |
@@ -103,7 +104,7 @@ Set them in any of these ways:
   }
   ```
 
-  Only the options you list change. `claude plugin configure kit-todos` shows the options and which are unset.
+  Only the options you list change. `claude plugin configure kit-todos@kit-claude-mods` shows the options and which are unset.
 
 ## Commands
 

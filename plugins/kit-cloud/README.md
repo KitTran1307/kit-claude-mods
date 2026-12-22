@@ -4,11 +4,41 @@ See your Claude Code **cloud sessions** right above the prompt, in the CLI and i
 which ask you something, which opened a PR, whose CI failed and which went silent, with a link to each.
 
 Click the band to open it: the sessions hang under it as a tree, grouped by what needs you (Needs you, Asking (local Claude
-answers), Working, In review, Finished), each with its status, age and an **Open ↗** link. Or type `/cloud`:
+answers), Ready (local Claude merges), Working, In review, Finished), each with its status, age and an **Open ↗** link. Or type
+`/cloud` (copied from a real session on demo data):
 
-![/cloud lists the cloud sessions of this repo with their links](https://raw.githubusercontent.com/KitTran1307/kit-claude-mods/main/docs/images/cloud-command.png)
+```
+> /cloud
 
-Screenshots are real Claude Code sessions on demo data.
+Cloud sessions, last 24 hours (this session): 6
+
+⎿  Needs you · 1
+   └ ◌ Checkout in two steps                    PR #47 · silent 2 h 20 min  3h25
+       https://claude.ai/code/session_01DemoCheckout · c07a81be55
+   Asking, local Claude answers · 1
+   └ ? Search by category                       PR #48 · asking              51m
+       https://claude.ai/code/session_01DemoSearch · 9b3e6d2f10
+   Ready, local Claude merges · 1
+   └ ◐ Faster product images                    PR #46 · ready to merge     1h58
+       https://claude.ai/code/session_01DemoImages · 2f64ab9d03
+   Working · 1
+   └ ● Import products from CSV                 pushed 3 min ago             34m
+       https://claude.ai/code/session_01DemoImport · 5d1f0c7a42
+   In review · 1
+   └ ◐ Order e-mails in two languages           PR #45 · draft · CI runni…   22m
+       https://claude.ai/code/session_01DemoMails · e8812c5b97
+   Finished · 1
+   └ ✓ Fix the login redirect                   merged #44                  5h00
+       https://claude.ai/code/session_01DemoLogin · 70cd39f1aa
+
+? asking · ◌ silent 30m+ · ✕ CI failed · ● working · ◐ PR open · ✓ merged
+/cloud all: every account and repo. /cloud help: all commands.
+```
+
+A session with no push and no pull request activity for 30 minutes counts as **silent**, also when it left a draft PR: it
+moves to *Needs you* and says for how long (while its CI still runs, after an hour). A PR that is ready to merge is not
+silent. A branch found by watching that has no commits of its own yet is not listed. Both need the newest kit-cloud-pilot
+(`/plugin update kit-cloud-pilot`).
 
 kit-cloud is the band and the `/cloud` command for **[kit-cloud-pilot](https://github.com/KitTran1307/kit-cloud-pilot)**, the tool that lets the Claude
 Code CLI start, track, wait for and answer cloud sessions by itself. cloud-pilot does the GitHub work (one cached
@@ -19,8 +49,8 @@ installs kit-cloud-pilot with it.
 cloud session asks you a question, opens a PR, fails CI, goes silent or finishes (`notifyInSession`). **Claude is told
 too:** the news of the cloud sessions your session started reaches Claude in that session by itself, as a message from
 kit-cloud, so it can check the PR or answer the question without anything left running to wait (`wakeSession`).
-If a cloud session cannot push at all (most often a lapsed GitHub connection on claude.ai), the band says which
-account to reconnect, and no further cloud session starts on it until then. **Vietnamese**
+If a cloud session pushed nothing and no other session of its account was active for a day, the band names the account,
+and no new cloud session starts on it for up to 4 hours; Claude can look at the session's page. **Vietnamese**
 (tiếng Việt) is built in: the band, `/cloud` and the messages follow Claude Code's `language` setting, or set `language`.
 
 ## Requirements

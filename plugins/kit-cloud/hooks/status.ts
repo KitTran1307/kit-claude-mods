@@ -33,7 +33,7 @@ export type HubRow = {
   /** An open PR (cloud-pilot 1.12+): a draft; ready = the hub told the local session to merge it (ready-to-merge). */
   draft?: boolean
   ready?: boolean
-  /** Not ready and untouched 10 min (cloud-pilot 1.12.1+): a review or the base blocks it, the cloud may be done. */
+  /** Not ready and untouched 10 min, a draft 30 min (cloud-pilot 1.12.1+): the cloud may be done, or a review or the base blocks it. */
   quiet?: boolean
 }
 
@@ -325,7 +325,7 @@ export function wakeBatch(events: unknown[]): { text: string; rest: unknown[] } 
   return { text: build(n), rest: events.filter((_, i) => !taken.has(i)) }
 }
 
-/** The band's note when cloud-pilot set this account aside (a started session pushed nothing: GitHub link lapsed). */
+/** The band's note when cloud-pilot set this account aside (a started session pushed nothing, cause unknown). */
 export function asideNote(accounts: unknown, account: string | undefined, t: Strings = EN): string {
   if (!account || !accounts || typeof accounts !== 'object') return ''
   const entry = (accounts as Record<string, unknown>)[account]
@@ -523,6 +523,16 @@ export const charsOf = (s: string): string[] => s.match(CHARS) ?? []
 /** The cells one character (of charsOf) takes on a terminal: 0, 1 or 2. */
 export const charWidth = (c: string): number => (c <= '~' ? 1 : IS_JOINED.test(c) ? 2 : NO_CELL.test(c) ? 0 : TWO_CELLS.test(c) ? 2 : 1)
 
+/** A row's status in `w` cells: what follows the silence ("· draft") goes first, so its length is never cut for it. */
+export function fitDetail(detail: string, w: number): string {
+  const silence = /^.*?\bsilent \d[^·(]*/.exec(detail)?.[0].trimEnd()
+  if (!silence || charsOf(detail).length <= w) return fit(detail, w)
+  const short = silence.replace(/(\d+) h(?: (\d+) min)?/, (_, h: string, m?: string) => `${h}h${m ? m.padStart(2, '0') : ''}`)
+  const bare = (s: string): string => s.replace(/^PR #\d+ · /, '')
+  const shortest = bare(short).replace(/· silent /, '· ')
+  return fit([silence, short, bare(silence), bare(short)].find(s => charsOf(s).length <= w) ?? shortest, w)
+}
+
 /** Cut to a width in terminal cells, with an ellipsis; pads to the width. */
 export function fit(s: string, w: number): string {
   // Control characters (ESC, OSC...) from GitHub text never reach the screen.
@@ -553,7 +563,7 @@ export function table(rows: CloudRow[], nowEpoch: number, where = '', t: Strings
       const last = i === g.rows.length - 1
       const ctx = [withAccount ? r.account : '', withRepo ? r.repo : ''].filter(Boolean).map(s => fit(s, 40).trim()).join(' · ')
       const title = withRepo ? r.title : shortTitle(r.title, r.repo)
-      lines.push(`   ${last ? '└' : '├'} ${markOf(r).mark} ${fit(title, 40)} ${fit(r.detail, 26)} ${agoText(r.startedEpoch, nowEpoch).padStart(5)}`)
+      lines.push(`   ${last ? '└' : '├'} ${markOf(r).mark} ${fit(title, 40)} ${fitDetail(r.detail, 26)} ${agoText(r.startedEpoch, nowEpoch).padStart(5)}`)
       // The link first, so a narrow terminal wraps after it, never through it.
       lines.push(`   ${last ? ' ' : '│'}   ${[r.url, fit(r.id, 10).trim(), ctx].filter(Boolean).join(' · ')}`)
     })
@@ -668,10 +678,10 @@ export function parseCommand(args: string, t: Strings = EN): CloudCommand {
 }
 
 /** What one session looked like at the last refresh: enough to tell what changed at the next. */
-export type Snapshot = { state: CloudState; detail: string }
+export type Snapshot = { state: CloudState; detail: string; pr: number }
 
 export function snapshot(rows: CloudRow[]): Map<string, Snapshot> {
-  return new Map(rows.map(r => [r.id, { state: r.state, detail: r.detail }]))
+  return new Map(rows.map(r => [r.id, { state: r.state, detail: r.detail, pr: r.pr ?? 0 }]))
 }
 
 const FINISHED: ReadonlySet<CloudState> = new Set<CloudState>(['done', 'closed', 'ended'])
@@ -679,7 +689,7 @@ const CI_FAILED = /CI failed/
 
 /**
  * What changed since `prev` that a person should hear about, at most one entry per session: it entered `question`
- * (asking), its PR's CI newly failed (ci-failed), it entered `pr` (pr), it finished (finished) or went `silent`.
+ * (asking), its PR's CI newly failed (ci-failed), it opened a PR (pr), it finished (finished) or went `silent`.
  * `prev` null is the first look after load: nothing is announced, so a reload never replays old events. A session
  * seen for the first time is announced only when it is already asking.
  */
@@ -698,7 +708,8 @@ function kindOfChange(before: Snapshot, row: CloudRow): ChangeKind | null {
   const failing = row.state === 'pr' && CI_FAILED.test(row.detail)
   if (row.state === before.state) return failing && !CI_FAILED.test(before.detail) ? 'ci-failed' : null
   if (row.state === 'question') return 'asking'
-  if (row.state === 'pr') return failing ? 'ci-failed' : 'pr'
+  // Back from silent or asking on the same PR: no new PR.
+  if (row.state === 'pr') return failing ? 'ci-failed' : before.pr === row.pr ? null : 'pr'
   if (row.state === 'silent') return 'silent'
   if (FINISHED.has(row.state) && !FINISHED.has(before.state)) return 'finished'
   return null
@@ -804,31 +815,33 @@ export function pipeline(r: CloudRow, t: Strings = EN): { steps: Step[]; turn: T
   const ok: Step = { mark: '✓', color: 'success' }
   const todo: Step = { mark: '○', color: 'inactive' }
   const failing = r.state === 'pr' && /CI failed/i.test(r.detail)
+  const silentFor = /\bsilent (\d[^·(]*)/.exec(r.detail)?.[1]?.trim() ?? ''
+  const silent = r.state === 'silent' || Boolean(silentFor)
   const hasPr = (r.pr ?? 0) > 0 || r.state === 'pr' || r.state === 'done' || r.state === 'closed'
   // An open PR means the cloud session is not finished: it merges its own PR at the end (cloud-kit policy), and
   // often goes on pushing after opening it.
   // cloud-pilot 1.12+ says more: a draft, or a PR not yet found ready (ready false), is still the cloud's work and
-  // nothing waits to merge; a PR it told as ready-to-merge is local Claude's to merge. A non-draft PR left quiet but not
-  // ready (a review or its base blocks it), or one from an older hub, gets no at-work mark: the band cannot tell.
+  // nothing waits to merge; a PR it told as ready-to-merge is local Claude's to merge. A PR left quiet but not ready
+  // (the session stopped, or a review or its base blocks it), or a non-draft from an older hub, gets no at-work mark.
   const ready = readyToMerge(r)
-  const atWork = r.state === 'pr' && !failing && !ready && (r.draft === true || (r.ready === false && r.quiet !== true))
+  const atWork = r.state === 'pr' && !failing && !ready && r.quiet !== true && (r.draft === true || r.ready === false)
   const cloud: Step = r.state === 'working' || atWork ? { mark: '●', color: 'success', word: t.step.working }
     : ready ? ok
+    : silent ? { mark: '◌', color: 'claude', word: `${t.word.silent} ${silentFor}`.trim() }
     : r.state === 'pr' ? { mark: '●', color: 'success' }
     : r.state === 'question' ? { mark: '?', color: 'warning' }
-    : r.state === 'silent' ? { mark: '◌', color: 'claude' }
     : r.state === 'ended' && !hasPr ? { mark: '✕', color: 'inactive' }
     : r.state === 'untracked' && !hasPr ? { mark: '–', color: 'inactive' } : ok
   const pr: Step = failing ? { mark: '✕', color: 'error' } : hasPr ? ok : todo
   const merge: Step = r.state === 'done' ? ok : r.state === 'closed' ? { mark: '✕', color: 'inactive' }
-    : r.state === 'pr' && !failing && !atWork ? { mark: '◐', color: 'warning', word: t.step.waitMerge } : todo
+    : r.state === 'pr' && !failing && !atWork && r.draft !== true ? { mark: '◐', color: 'warning', word: t.step.waitMerge } : todo
   const live: Step = r.state !== 'done' ? todo
     : r.deploy === 'deployed' ? { mark: '✓', color: 'success', word: t.step.live }
     : r.deploy === 'none' ? { mark: '–', color: 'inactive', word: t.step.noDeploy }
     : r.deploy === 'pending' ? { mark: '◐', color: 'warning', word: t.step.waitDeploy } : { mark: '?', color: 'inactive' }
-  const turn: Turn = r.state === 'silent' ? 'you'
+  const turn: Turn = silent ? 'you'
     : ready || r.state === 'question' ? 'local'
-    : r.state === 'pr' ? 'cloud'
+    : r.state === 'pr' && r.quiet !== true ? 'cloud'
     : r.state === 'done' && r.deploy === 'pending' ? 'local' : ''
   return { steps: [cloud, pr, merge, live], turn, live: r.state === 'done' && (r.deploy === 'deployed' || r.deploy === 'none') }
 }

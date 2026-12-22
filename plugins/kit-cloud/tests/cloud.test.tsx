@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { charWidth, charsOf, fit, ghSlug, githubNote, pilotLacks, watchLost } from '../hooks/status'
+import { charWidth, charsOf, fit, fitDetail, fromHub, ghSlug, githubNote, groupOf, pilotLacks, pipeline, watchLost } from '../hooks/status'
 import { STRINGS } from '../hooks/i18n'
 
 const NOW = 1_794_210_000_000
@@ -74,7 +74,7 @@ const base = () => ({
   toasts: [] as string[], prompts: [] as string[], calls: [] as Array<{ args: string; sid: string; timeoutMs: number }>,
 })
 const cloud = async ($: any, args = '') => String((await $.command.run({ command: 'cloud', args })).text)
-const band = async ($: any) => JSON.stringify(await (await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'terminal', props: BAND })).drawn())
+const band = async ($: any, props = {}) => JSON.stringify(await (await $.ui.mount({ plugin: 'kit-cloud', component: 'AbovePrompt', surface: 'terminal', props: { ...BAND, ...props } })).drawn())
 
 for (const [name, fail] of [['a busy lock', [LOCK_BUSY, 1]], ['a crash with no output', ['', 3221225794]]] as Array<[string, [string, number]]>) {
   test(`${name} during a take is tried again, further and further apart, and the news still arrives`, async ($, on) => {
@@ -289,6 +289,46 @@ test('cloud-pilot gone: said plainly, and no process is started for it', async (
   expect(await cloud($, 'untrack aaaaaaaaaa')).toContain('lock busy')
   w.pilot = () => ['{"ok":false}', 1]
   expect(await cloud($, 'untrack aaaaaaaaaa')).toContain('No tracked session has id')
+})
+
+test('a session gone silent needs you and says for how long, with a draft PR too; back at work it announces no new PR', async ($, on) => {
+  const url = 'https://github.com/acme/shop/pull/7'
+  const draft = row({ state: 'pr', detail: 'PR #7 · draft', prUrl: url, draft: true, ready: false, quiet: false })
+  const w = world(on, { rows: [draft] })
+  await $.session.start(START)
+  expect(await band($)).toContain('cloud at work')
+  w.rows = [row({ state: 'silent', detail: 'PR #7 · silent 2 h 20 min · draft', prUrl: url, draft: true, ready: false, quiet: true })]
+  await w.ticks()
+  expect(w.toasts.length).toBe(1)
+  expect(w.toasts[0]).toContain('went silent')
+  const drawn = await band($)
+  expect(drawn).toContain('◌ silent 2 h 20 min')
+  expect(drawn).toContain('1 needs you')
+  expect(drawn).not.toContain('cloud at work')
+  const narrow = await band($, { bodyColumns: 46 })
+  expect(narrow).toContain('"◌"') // the line stays, without its words
+  expect(narrow).not.toContain('◌ silent')
+  const list = await cloud($, 'all')
+  expect(list).toContain('Needs you · 1')
+  expect(list).toContain('PR #7 · silent 2 h 20 min ')
+  w.rows = [draft]
+  await w.ticks()
+  expect(w.toasts.length).toBe(1)
+})
+
+test('a narrow column shortens the words around a silence, never its length', () => {
+  const at = (s: string) => [26, 20, 16].map(w => fitDetail(s, w).trimEnd())
+  expect(at('PR #1234 · silent 12 h 20 min · draft')).toEqual(['PR #1234 · silent 12h20', 'silent 12 h 20 min', 'silent 12h20'])
+  expect(at('PR #47 · CI failed · silent 2 h 5 min')).toEqual(['CI failed · silent 2h05', 'CI failed · 2h05', 'CI failed · 2h05'])
+  expect(at('PR #7 · silent 45 min')).toEqual(['PR #7 · silent 45 min', 'silent 45 min', 'silent 45 min'])
+})
+
+test('whose turn: a quiet draft is not called at work, a silent failed CI needs you, a ready PR waits for the merge', () => {
+  const at = (over: Record<string, unknown>) => { const r = fromHub(row({ state: 'pr', detail: 'PR #7 · draft', ready: false, ...over }) as never); const p = pipeline(r); return [groupOf(r), p.turn, p.steps[0]!.word ?? '', p.steps[2]!.word ?? ''] }
+  expect(at({ draft: true, quiet: false })).toEqual(['review', 'cloud', 'working', ''])
+  expect(at({ draft: true, quiet: true })).toEqual(['review', '', '', ''])
+  expect(at({ draft: false, quiet: true, detail: 'PR #7 · CI failed · silent 45 min' })).toEqual(['needs', 'you', 'silent 45 min', ''])
+  expect(at({ draft: false, ready: true, quiet: false, detail: 'PR #7 · ready to merge' })).toEqual(['merge', 'local', '', 'to merge'])
 })
 
 test('commands follow the session into another repo; the quiet line speaks of this session only', async ($, on) => {
