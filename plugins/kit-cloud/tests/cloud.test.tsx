@@ -200,9 +200,10 @@ test('a stopped hub is started again while news waits for a long turn', async ($
   const w = world(on, { rows: [row()], polledMs: NOW, queue: '[{"kind":"question"}]', submit: () => new Promise<void>(() => {}) })
   w.pilot = args => [args.includes('--hold') ? QUESTION : '{"ok":true}']
   await $.session.start(START)
-  await w.ticks(120)
+  await w.ticks(2)
+  for (let i = 0; i < 5; i++) await w.clock.advance(5 * 60_000) // 26 minutes in long steps: a waiting prompt makes each step slow
   expect(w.prompts.length).toBe(1)
-  expect(w.count('wait-take')).toBe(5)
+  expect(w.count('wait-take')).toBe(2)
 })
 
 for (const scope of ['repo', 'account+repo']) {

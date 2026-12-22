@@ -56,7 +56,8 @@ function engine(on: any, w: World, onStep: (index: number) => void = () => undef
     if (e.agentId === undefined) onStep(e.index)
     return { turnId: e.turnId, index: e.index, answer: 'ok', toolUses: [], stopReason: 'end_turn', usage: w.step ? w.step(e.index) : use(w.model) }
   } as any)
-  const slashes = (path: string): string => path.replaceAll('\\', '/')
+  // Windows puts the current drive in front of a path that starts with a slash.
+  const slashes = (path: string): string => path.replaceAll('\\', '/').replace(/^[A-Za-z]:(?=\/home\/)/, '')
   const dirs = (path: string) => {
     const rows = new Map<string, unknown>()
     for (const [p, text] of Object.entries(w.files)) {
@@ -352,7 +353,7 @@ const reply = (id: string, tokens: number, mtime = 0, extra: object = {}): strin
   JSON.stringify({ type: 'assistant', timestamp: new Date(T0).toISOString(), note: `#${mtime}`, message: { id, model: OPUS, usage: { input_tokens: tokens } }, ...extra })
 
 test('the report counts subagents at any depth and each reply once', async ($, on) => {
-  const root = 'C:/Users/me/.claude/projects'
+  const root = '/home/me/.claude/projects'
   const w = world({
     transcript: root + '/demo/s9.jsonl', env: { HOME: '/elsewhere' },
     files: {
@@ -370,7 +371,7 @@ test('the report counts subagents at any depth and each reply once', async ($, o
 
 for (const says of [{ requestSessionId: 's1' }, { forkedFrom: { sessionId: 's1' } }, {}]) {
   test(`a session continued after it was branched counts the shared reply once (${Object.keys(says)[0] ?? 'no mark'})`, async ($, on) => {
-    const root = 'C:/Users/me/.claude/projects'
+    const root = '/home/me/.claude/projects'
     const title = JSON.stringify({ type: 'custom-title', customTitle: 'Original' })
     const w = world({
       transcript: root + '/demo/s1.jsonl',

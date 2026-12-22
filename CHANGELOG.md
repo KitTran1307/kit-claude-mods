@@ -1,5 +1,9 @@
 # Changelog
 
+## kit-cloud 2.18.1, quota-coach 1.1.1
+
+- The plugins' own tests now pass on Linux, macOS and slow machines too. Nothing changes in how they work.
+
 ## kit-cloud 2.18.0, kit-cloud-pilot 1.19.0, quota-coach 1.1.0, kit-safety 2.1.0, kit-status 1.1.0, kit-turn 1.1.0, kit-notify 1.1.0, kit-todos 1.8.0, kit-agents 1.0.2, kit-graphite 1.3.3
 
 **kit-cloud 2.18.0**
