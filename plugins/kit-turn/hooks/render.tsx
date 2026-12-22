@@ -101,7 +101,7 @@ function card(ctx: Ctx, ui: any, c: Palette, s: Summary, plan: Plan, cols: numbe
 function timeline(ctx: Ctx, ui: any, c: Palette, s: Summary, plan: Plan) {
   const { Box, Text } = ui
   const t = ctx.t
-  const { shown, hidden } = fitSteps(s.steps, plan.steps)
+  const { shown, hidden } = fitSteps(s.steps, plan.steps, s.stepsDropped)
   return (
     <Box flexDirection="column" paddingX={1}>
       <Text wrap="wrap" color={s.outcome === 'done' ? c.ok : c.warn}>{oneLine(s, t)}</Text>
@@ -149,8 +149,8 @@ function line1(ctx: Ctx, ui: any, c: Palette, s: Summary) {
   )
 }
 
-/** What the band draws and the rows it takes; null when it has nothing to show (the band is handed on). */
-export function renderBand($: EngineInterface, ctx: Ctx, e: any, view: View): { node: unknown; rows: number } | null {
+/** What the band draws; null when it has nothing to show. */
+export function renderBand($: EngineInterface, ctx: Ctx, e: any, view: View): unknown {
   if (!ctx.cfg.showBand || e.props.hasSurvey || e.props.isCollapsed) return null
   const ui = $.ui.resolve(e) as any
   const c = palette(e.surface)
@@ -159,16 +159,16 @@ export function renderBand($: EngineInterface, ctx: Ctx, e: any, view: View): { 
   if (e.props.isWorking) {
     const run = view.running
     if (!ctx.cfg.showClock || !run || rows < 1) return null
-    return { node: clockRow(ctx, ui, c, run), rows: 1 }
+    return clockRow(ctx, ui, c, run)
   }
   const { last: s, visible: isShown, expanded: isOpen } = view
   if (!s || !isShown) return null
   const plan = planBand(s, { rows, cols, style: ctx.cfg.style, expanded: isOpen, maxFiles: ctx.cfg.maxFiles }, ctx.t)
   switch (plan.mode) {
-    case 'card': return { node: card(ctx, ui, c, s, plan, cols), rows: plan.rows }
-    case 'timeline': return { node: timeline(ctx, ui, c, s, plan), rows: plan.rows }
-    case 'line': return { node: lineMode(ctx, ui, c, s, plan, isOpen, cols), rows: plan.rows }
-    case 'line1': return { node: line1(ctx, ui, c, s), rows: 1 }
+    case 'card': return card(ctx, ui, c, s, plan, cols)
+    case 'timeline': return timeline(ctx, ui, c, s, plan)
+    case 'line': return lineMode(ctx, ui, c, s, plan, isOpen, cols)
+    case 'line1': return line1(ctx, ui, c, s)
     default: return null
   }
 }
@@ -197,10 +197,13 @@ export function renderPane($: EngineInterface, ctx: Ctx, e: any, view: View) {
       {s?.tests && <Text bold>{t.sectionChecks}</Text>}
       {s?.tests && <Text wrap="wrap" color={s.tests.failed ? c.bad : c.ok}>{t.testsLong(s.tests, s.testRuns)}</Text>}
       {s && <Text bold>{t.paneSteps}</Text>}
-      {s?.steps.map((st, i) => stepRow(ctx, ui, c, st, `step-${i}`, 'wrap'))}
+      {s?.steps.slice(0, 1).map(st => stepRow(ctx, ui, c, st, 'step-0', 'wrap'))}
+      {s?.stepsDropped ? <Text dimColor>{t.moreSteps(s.stepsDropped)}</Text> : null}
+      {s?.steps.slice(1).map((st, i) => stepRow(ctx, ui, c, st, `step-${i + 1}`, 'wrap'))}
       {s && <Text dimColor>{t.ended(clockTime(s.endedAt), formatDuration(s.durationMs, t))}</Text>}
       <Text bold>{t.paneSession}</Text>
-      {(!sess || (sess.files && sessionFiles.length === 0)) && <Text dimColor>{t.paneSessionNone}</Text>}
+      {!sess && <Text dimColor>{t.paneSessionReading}</Text>}
+      {sess?.files && sessionFiles.length === 0 && <Text dimColor>{t.paneSessionNone}</Text>}
       {sess?.files && sessionFiles.length > 0 && <Text wrap="wrap">{t.sessionFiles(sessionTotals.n, sessionTotals.added, sessionTotals.removed)}</Text>}
       {sess?.files?.slice(0, 200).map((f, i) => fileRow(ctx, ui, c, f, inner, `sfile-${i}`))}
       {sess && sess.commitsMade > 0 && <Text wrap="wrap">{t.sessionCommits(sess.commitsMade)}</Text>}

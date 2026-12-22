@@ -1,7 +1,7 @@
 {
   "name": "kit-status",
   "displayName": "Status Dot",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "A colored dot at the start of each session's name in the Claude desktop app's sidebar: 🔵 working, ⏳ waiting for a background command or agent, 🟠 waiting for your answer, ✅ done.",
   "author": {
     "name": "Kit Tran",

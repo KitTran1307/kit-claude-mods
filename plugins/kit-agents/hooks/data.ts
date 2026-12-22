@@ -49,13 +49,14 @@ export function stateOf(status: unknown): AgentState | null {
 
 /**
  * A model id as a person reads it: "claude-sonnet-4-5-20250929" is "Sonnet 4.5", "claude-3-5-haiku-20241022" is
- * "Haiku 3.5", "claude-opus-4-20250514" is "Opus 4". An id of no known family is shown cleaned and cut; no id, no label.
+ * "Haiku 3.5", "claude-opus-4-20250514" is "Opus 4"; a family not named here is read the same way. An id that is not Claude's
+ * is shown cleaned and cut; no id, no label.
  */
 export function modelLabel(id: unknown): string | undefined {
   const raw = cleanText(id, 80)
   if (!raw) return undefined
   const lower = raw.toLowerCase()
-  const family = /(opus|sonnet|haiku)/.exec(lower)?.[1]
+  const family = (/(opus|sonnet|haiku)/.exec(lower) ?? /claude-([a-z]+)-\d/.exec(lower))?.[1]
   if (!family) return cleanText(raw.replace(/^claude-/i, ''), 24) || undefined
   const name = family.charAt(0).toUpperCase() + family.slice(1)
   // A date (8 digits) is not a version: only one or two digits count.
@@ -180,9 +181,6 @@ export function planBoard(maxRows: number, agents: readonly BoardAgent[], maxCar
   }
   return { mode: 'board', full, compact: compact - full, hidden, rows: HEADER_ROWS + used }
 }
-
-/** Rows a plan takes, for the bands of the plugins beneath. */
-export const planRows = (plan: BoardPlan): number => (plan.mode === 'none' ? 0 : plan.mode === 'line' ? 1 : plan.rows)
 
 /** The one-line form of an agent: running time, model, context share and what it does, in the order of importance. */
 export function compactText(a: BoardAgent, now: number, t: Pick<Strings, 'state'>): string {

@@ -2,8 +2,8 @@
 // Code Mode (which refuses mods whose hooks check tool calls).
 //
 // Claude Code starts one copy of this server per session. A proposal waits here until the kit-todos band, polling
-// relay_suggestions every second, takes it, checks it and answers it; that answer is what Claude reads. Nothing is
-// written to disk: proposals live in this process's memory only.
+// relay_suggestions every few seconds at most, takes it, checks it and answers it; that answer is what Claude reads.
+// Nothing is written to disk: proposals live in this process's memory only.
 //
 // Plain Node (18+), no dependencies: newline-delimited JSON-RPC 2.0 over stdio.
 
@@ -40,7 +40,7 @@ export const PROPOSE_TOOL = {
 }
 export const RELAY_TOOL = {
   name: 'relay_suggestions',
-  description: 'Internal to the kit-todos to-do band, which calls it by itself every second. Never call it: it does nothing useful for you.',
+  description: 'Internal to the kit-todos to-do band, which calls it by itself. Never call it: it does nothing useful for you.',
   inputSchema: {
     type: 'object',
     properties: {

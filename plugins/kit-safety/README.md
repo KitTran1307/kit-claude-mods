@@ -1,44 +1,65 @@
 # Safety Net
 
-One small PreToolUse hook (`hooks/guard.mjs`, no dependencies, Node 18+) that **denies** the few actions that lose work or leak secrets.
-It reads the tool call as text and never runs anything. A deny shows Claude the reason, so it can pick another way.
+A small guard that **denies** the few actions that lose work or leak secrets. It reads each tool call as text, before it runs, and never
+runs anything itself. A deny tells Claude the reason and a safer way, so it carries on by another route.
 
 ```
 /plugin install kit-safety --marketplace KitTran1307/kit-claude-mods
 ```
 
+Needs Claude Code 2.1.287 or later, and nothing else (no Node, no Git Bash). It works the same on Windows, macOS and Linux. There is
+nothing to set up.
+
 ## What it denies
 
 | # | Rule | Examples |
 | --- | --- | --- |
-| 1 | Git commands that lose work | `git stash` (not `stash list` / `stash show`), `reset --hard`, `clean` (not `-n`), `checkout .`, `restore .`, `commit -a` / `--all` / `--amend`, `add -A` / `--all` / `.`, `push --force` / `-f` / `--force-with-lease` / `+branch`, `branch -D main`, `push --delete main` |
-| 2 | Any tool touching a protected folder | every path in `protectedPaths` (below), also when it is the working folder |
-| 3 | Reading or printing secret files | `.env*` (not `.env.example`), `auth.json`, `*.pem`, `*.key`, `*.agekey`, `id_rsa`, `~/.ssh`, SOPS plaintext (`*.dec.yaml`); by the Read/Grep/Glob tools, or in a shell by any command that gets such a file as an argument (`cat`, `cp`, `curl`, `tar`, `git show`, `python -c "open('.env')"`...). Commands that only name a file (`ls`, `rm`, `test`, `git add`, `--env-file .env`) and tools in `secretTools` (sops, wrangler, gh, ssh...) are not blocked |
-| 4 | Changing an **existing** file under a `checks/` folder (edit, write, rm, mv, sed -i, redirect) | the protected core tests and smoke. New files are fine. Set `KIT_CHECKS_UNLOCK=1` for a deliberate change, then commit it on its own with the reason |
-| 5 | Recursive delete of `~/.claude-acc<N>`, the home folder or the filesystem root | `rm -rf ~/.claude-acc2`, `Remove-Item -Recurse`, `rd /s`, `find -delete` |
-| 6 | Dropping data | SQL `DROP DATABASE/TABLE`, `TRUNCATE TABLE`, `wrangler d1/r2/kv` delete (including `kv key delete`, `kv bulk delete`), `prisma migrate reset`. `KIT_DATA_UNLOCK=1` allows it |
+| 1 | Git commands that lose work | `git stash` (not `stash list` / `stash show`), `reset --hard`, `clean` (not `-n`), `checkout .` / `-f`, `switch --discard-changes`, `restore .`, `commit -a` / `--all` / `--amend`, `add -A` / `--all` / `.` (not `-n`), `push --force` / `-f` / `--force-with-lease` / `+branch`, `branch -D main`, `push --delete main` |
+| 2 | Any tool touching a protected folder | every path in `protectedPaths` (below), also when it is the working folder. Empty until you add one |
+| 3 | Reading or printing secret files | `.env*` (not `.env.example`), `auth.json`, `*.pem` (not certificates and public keys), `*.key`, `*.agekey`, `id_rsa`, `~/.ssh`, decrypted files (`secrets.dec.yaml`); by a tool that names the file, or in a shell by a command that gets it as an argument (`cat .env`, `cp .env x`, `curl -d @.env`, `git show HEAD:.env`, `python -c "open('.env')"`...). Commands that only name or load a file (`ls`, `rm`, `git add`, `source .env`, `cp .env.example .env`, `--env-file .env`) or leave it out (`--exclude .env`, `zip -x .env`) and the tools in `secretTools` (sops, wrangler, gh, ssh...) are not blocked |
+| 4 | Changing an **existing** file in a folder you listed in `protectedDirs` | edit, write, `rm`, `mv`, `sed -i`, a redirect. New files are fine. Off until you list a folder name |
+| 5 | Recursive delete of Claude's own folder, the home folder or the root of a disk | `rm -rf ~/.claude` (also `~/.claude-work` and the folder in `CLAUDE_CONFIG_DIR`), `rm -rf ~`, `rm -rf /*`, `Remove-Item -Recurse`, `rd /s`, `find ~ -delete` (not when a name narrows it: `find ~ -name .DS_Store -delete`). A project's own `.claude` folder and folders deeper inside are fine |
+| 6 | Dropping data | SQL `DROP DATABASE/TABLE`, `TRUNCATE TABLE`, `DELETE FROM x` with no `WHERE`, `wrangler d1/r2/kv` delete, `prisma migrate reset` |
 
-Commands are split into segments; `env`, `sudo`, `time`, `kit-heavy run --`, `bash -c "..."`, `eval` and `git -C dir` are looked through.
-Text inside quotes (a commit message, an `echo`) is data, not a command, and so is the body of a quoted heredoc (`cat <<'EOF'`, `git commit -F - <<'EOF'`); the body of a heredoc given to a shell or an interpreter is still checked.
+The rules hold for Bash, PowerShell and Monitor commands, in the main session and in subagents. A command is split into its parts;
+`env`, `sudo`, `time`, `timeout`, `xargs`, `find -exec`, `bash -c "..."`, `cmd /c "..."` (`cmd //c` in Git Bash), `eval`, `Invoke-Expression`, `docker exec` with a database client, `npx` and `pnpm prisma`, `$(...)`, `git -C dir` and a PowerShell assignment
+(`$r = git ...`) are looked through. Comments and text inside quotes (a commit message, an `echo`) are not commands, and neither is a
+heredoc that is only stored or printed (`cat <<'EOF'`, `git commit -F - <<'EOF'`). A heredoc given to a shell is still checked; in one given
+to Python, Node or another interpreter, only the secret files it names in quotes are.
 
-## What it does not cover
+## Options
 
-It is a text check, not a sandbox. Rule 4 knows the usual writers (redirects including `>|` and `&>`, `tee`, `cp`, `mv`, `rm`, `sed -i`, `dd of=`, `install`, `perl -pi`, PowerShell `Set-Content` / `Add-Content` / `Out-File` / `Clear-Content` / `Copy-Item`, .NET `File` writers); a script that writes a file by itself (`node -e`, `python -c`), a heredoc with an unquoted delimiter that holds a command, SQL fed through a heredoc and variables that hold a path are not followed. It stops mistakes, not a determined attempt.
-
-## Config
-
-`config.json` in the plugin holds the defaults (`secretTools`). Your own lists go in
-`<claude config dir>/kit-safety.json`, `~/.claude/kit-safety.json` or the file named by `KIT_SAFETY_CONFIG` (all that exist are merged with the defaults):
+None are needed. To add your own folders and tools, make a `kit-safety.json` in your Claude folder (`~/.claude/kit-safety.json`; the
+folder in `CLAUDE_CONFIG_DIR` and the file named by `KIT_SAFETY_CONFIG` are read too, and all lists are merged). A change counts from
+the next tool call.
 
 ```json
-{ "protectedPaths": ["/work/client-a", "C:/keys"], "secretTools": ["my-vault-cli"] }
+{
+  "protectedPaths": ["~/clients/a", "C:/keys"],
+  "protectedDirs": ["checks"],
+  "secretTools": ["my-vault-cli"],
+  "wrappers": ["my-queue"]
+}
 ```
+
+| List | What it does |
+| --- | --- |
+| `protectedPaths` | folders no tool may touch (rule 2) |
+| `protectedDirs` | folder names, at any depth, whose existing files may not be changed (rule 4), such as a folder of tests Claude should not rewrite |
+| `secretTools` | more commands that may read a secret file because they do not print it |
+| `wrappers` | your own commands that run what follows `--` (`my-queue run -- git status`), so the command behind them is checked |
+
+If the file cannot be read, a short line names it once per session; the other rules still hold.
+
+Two switches let a deliberate change through: `KIT_CHECKS_UNLOCK=1` (rule 4) and `KIT_DATA_UNLOCK=1` (rule 6). Set them in the
+environment before Claude Code starts: written in front of a command (`KIT_DATA_UNLOCK=1 wrangler ...`) they change nothing.
 
 ## What it does not cover
 
-It reads text, so it cannot see through a script that does the deleting itself (`./clean.sh`, `python -c ...`), a variable used as
-the command name, a glob that expands to a secret file (`cat .e*`), or `$(...)` that builds a file name. Treat it as a seat belt. Failing safe on a crash is not
-possible for a hook: if the guard itself throws, the call is allowed and a line goes to stderr.
+It is a seat belt, not a sandbox: it stops mistakes, not a determined attempt. It cannot see into a script that does the work itself
+(`./clean.sh`, `python -c ...` that deletes), a variable that holds a command or a path, a glob that expands to a secret file
+(`cat .e*`), a file name built by `$(...)`, SQL fed through a heredoc, or an MCP tool that runs commands. If the guard itself fails, the
+call goes ahead.
 
 ## Removed in 2.0
 
@@ -47,6 +68,7 @@ The 1.x snapshot vault, `/safety restore`, the confirmation band and the secret 
 ## Development
 
 ```
-node --test checks/guard.test.mjs      # from the repository root
+node --test checks/guard.test.mjs           # the rules, from the repository root
+claude plugin test plugins/kit-safety       # the plugin inside Claude Code
 claude plugin validate plugins/kit-safety
 ```

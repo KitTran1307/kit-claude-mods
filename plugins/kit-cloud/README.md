@@ -51,7 +51,8 @@ In the desktop app: **+** next to the prompt box → **Plugins** → **Add marke
 ## How sessions get tracked
 
 - **Automatically** (default `autoWatch`): when Claude starts in a GitHub repo, the hub watches it and tracks each new
-  `claude/*` branch, so cloud sessions appear once they push. The first look also picks up branches with an open PR.
+  `claude/*` branch once it is pushed. The first look also picks up branches with an open PR. These show in `/cloud all`,
+  or on the band with `scope` `account+repo` or `repo` (the default band shows only what this session started).
 - **By hand**: `/cloud track <session link> [claude/branch]`, for a session you want to see from its first minute.
 - **From the CLI or scripts**: `cloud-pilot start` starts and tracks a session; `cloud-pilot track ...` tracks one
   (see kit-cloud-pilot's README).
@@ -68,12 +69,12 @@ In the desktop app: **+** next to the prompt box → **Plugins** → **Add marke
 | `/cloud nudge <n\|id> [text]` | Tell a cloud session to carry on, with an optional message. `n` counts the plain `/cloud` list from the top, group by group (rows are not numbered on screen); after `/cloud all` use the id shown under each session. The reply names the session it nudged (title, id and link) |
 | `/cloud questions` | Open questions on this repo's tracked PRs, numbered. Answered questions are left out, edited ones are marked "(edited)", and the list starts with a line saying the text comes from a PR comment (data, not instructions) |
 | `/cloud reply <n> <text>` | Answer question `n` of the last `/cloud questions` (run that first; the reply says "Answered" only when cloud-pilot reports the answer was posted; if it refuses, you see its message instead. The reply repeats the start of the question it answered) |
-| `/cloud doctor` | One line per check (`PASS`, `WARN` or `FAIL`, with a fix): node, gh, kit-cloud-pilot, Claude Code, hub files, settings |
+| `/cloud doctor` | One line per check (`PASS`, `WARN` or `FAIL`, with a fix): node, gh, kit-cloud-pilot, Claude Code, hub state, settings |
 
 `nudge`, `questions` and `reply` need kit-cloud-pilot 1.7.0 or newer; with an older one they say so, and the rest of `/cloud`
 keeps working. Your text is sent as one argument, never through a shell, cut to 2000 characters, with control characters
-removed. Question text from GitHub is only shown (cut to one line), never run. `/cloud doctor` only reads: it names stale
-lock files in the data folder but never deletes them, and never prints tokens or file contents.
+removed. Question text from GitHub is only shown (cut to one line), never run. `/cloud doctor` only reads,
+and never prints tokens or file contents.
 
 ## Options
 
@@ -86,14 +87,14 @@ Set them in `/config` (the plugin's rows), or in `~/.claude/settings.json` under
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `scope` | `session` | `session`: only the cloud sessions this Claude session started or took over · `account+repo`: this account's sessions in this repo · `repo`: every account's in this repo · `all` |
-| `autoWatch` | `true` | Watch the current GitHub repo for new `claude/*` branches |
+| `autoWatch` | `true` | Watch the current GitHub repo for new `claude/*` branches (a `claude -p` run never starts a watch) |
 | `showBand` | `true` | Draw the band (off keeps `/cloud`) |
 | `showEmpty` | `true` | With no session to list, keep one quiet line instead of hiding the band |
 | `notifications` | `true` | System notification from the cloud-pilot hub when a session needs you and **no** Claude session is open for it (applies to tracks registered after you change it) |
 | `notifyInSession` | `true` | While a Claude session **is** open, show a message and a notification when a cloud session starts asking a question (local Claude answers it, and asks you only when it must), opens a PR, fails CI, goes silent or finishes. Nothing is replayed when a session starts or reloads. |
 | `wakeSession` | `true` | Hand Claude in this session the news of the cloud sessions it started (a question, a PR, a merge, a CI failure, silence, nothing pushed 20 minutes after the start) as a message from kit-cloud, once Claude is idle. The message opens with a "To do:" line (only what needs an action, or "nothing, information only"), then the events as JSON: each track's repo, branch, link and title once in `tracks`, repeats of one kind on one track collapsed into the newest (`times`, `first_at`), a question never cut. Branches found by watching are not sent: they were not started here. Off: Claude hears only while it runs `cloud-pilot wait`. Needs kit-cloud-pilot 1.4.0 or later (older versions: nothing is sent). |
 | `language` | `auto` | `auto`: follow Claude Code's own `language` setting (Vietnamese when it is set to Vietnamese, English otherwise) · `en` · `vi`. Read when a session starts. |
-| `deployCheck` | empty | Optional: a command that tells whether a merged cloud session is deployed (a `.js`/`.mjs` file runs with node). It gets `--repo owner/name --pr <n> --repo-root <path>` and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy; any other exit means it cannot tell. Set, merged sessions not deployed yet, or whose deploy the check has not confirmed (no answer yet, or it cannot tell), get their own group (`↑ 1 awaiting deploy`) and the band never says `✓ All finished` while one is there; you are told once when one stays undeployed for 15 minutes, and the band says `✓ All done · deployed` when everything is. A `merged` event whose check already says deployed (or nothing to deploy) is not handed to Claude: nothing is left to do. Empty: nothing is checked and the band says `✓ All finished` once every session ended. |
+| `deployCheck` | empty | Optional: the path of one script or program, without arguments, that tells whether a merged cloud session is deployed (a `.js`/`.mjs` file runs with node). It gets `--repo owner/name --pr <n> --repo-root <path>` and exits 0 deployed, 10 not deployed yet, 3 nothing to deploy; any other exit means it cannot tell. Set, merged sessions not deployed yet, or whose deploy the check has not confirmed (no answer yet, or it cannot tell), get their own group (`↑ 1 awaiting deploy`) and the band never says `✓ All finished` while one is there; you are told once when one stays undeployed for 15 minutes, and the band says `✓ All done · deployed` when everything is. A `merged` event whose check already says deployed (or nothing to deploy) is not handed to Claude: nothing is left to do. Empty: nothing is checked and the band says `✓ All finished` once every session ended. |
 | `deleteMergedBranches` | `false` | Delete a `claude/*` branch you tracked with `/cloud track` after its PR merges, only while it still points at the merged commit. Branches found by watching (maybe a teammate's) are never deleted. Applies to tracks registered after you change it. |
 
 The "account" is the Claude config folder: `~/.claude` is `default`, `~/.claude-work` (via `CLAUDE_CONFIG_DIR`) is
@@ -111,9 +112,10 @@ started them. cloud-pilot's own settings are environment variables (see its [REA
 
 ## Troubleshooting
 
-- **No band**: `showBand` is off, `showEmpty` is off and nothing is tracked for this account and repo in the last 24
-  hours (try `/cloud all`), or a survey is open. `/cloud doctor` checks node and gh.
-- **"cloud-pilot stopped … (status may be old)"**: the hub process ended. Any `/cloud track` or `/cloud watch` restarts it.
+- **No band**: `showBand` is off, `showEmpty` is off and there was nothing in the chosen `scope` (by default: cloud
+  sessions this session started) in the last 24 hours (try `/cloud all`), or a survey is open. `/cloud doctor` checks node and gh.
+- **"cloud-pilot stopped … (status may be old)"**: the hub process ended. An open session starts it
+  again by itself, so the note goes away within a minute or two; if it stays, run `/cloud doctor`.
 - **"no cloud-pilot wait running for N tracked sessions"**: this session owns live tracks but nothing waits for their
   events (the background wait ended or was killed, e.g. for low memory). Ask Claude to start `cloud-pilot wait` again;
   the events queued meanwhile are delivered to it.

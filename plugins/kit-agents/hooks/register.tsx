@@ -4,7 +4,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { Board, BoardAgent } from '../types'
 import {
   anyLongRunning, barCells, boardAgents, compactText, contextBar, countLevels, countWaiting, elapsedOf, formatLine, listLine, maxCardsFrom,
-  metaText, paletteFor, planBoard, planRows,
+  metaText, paletteFor, planBoard,
 } from './data'
 import type { BoardPlan, Line, Palette } from './data'
 import { languageFromSetting, languageOption, stringsFor } from './i18n'
@@ -245,20 +245,15 @@ async function paneDrawn($: EngineInterface, ctx: Ctx, surface: unknown): Promis
   try { return (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced) } catch { return false }
 }
 
-// Rows the last drawn band took, for the bands of the plugins beneath (set by renderBand, read right after it).
-let bandRows = 0
-
-async function renderBand($: EngineInterface, ctx: Ctx, e: any, next: any): Promise<any> {
-  bandRows = 0
-  if (!ctx.cfg.showBand || e.props.hasSurvey) return next(e)
+/** The band's row; null when it has nothing to show. */
+async function renderBand($: EngineInterface, ctx: Ctx, e: any): Promise<unknown> {
+  if (!ctx.cfg.showBand || e.props.hasSurvey) return null
   const agents = (await read($, board))?.agents ?? []
-  if (agents.length === 0) return next(e)
-  if (await paneDrawn($, ctx, e.surface)) return next(e)
+  if (agents.length === 0 || (await paneDrawn($, ctx, e.surface))) return null
   const now = await $.clock.now()
   const rows: number = e.props.maxRows ?? 40
   const columns: number = e.props.bodyColumns ?? 80
   const plan = planBoard(rows, agents, ctx.cfg.maxCards)
-  bandRows = planRows(plan)
   return boardNode($, ctx, $.ui.resolve(e), agents, plan, now, e.surface, columns)
 }
 
@@ -405,22 +400,11 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: COMMAND }, async ($, e) => runCommand($, ctx, String(e.args ?? '').trim()))
 
-  // The band above the prompt is one site shared by every plugin: draw this plugin's part, then the parts of the
-  // plugins beneath it (next), stacked. A part that passes hands the site on.
+  // Claude Code asks each plugin for its own row of the band and stacks them.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    let passed = false
-    const pass = (x: typeof e) => { passed = true; return next(x) }
-    let mine: any
-    try {
-      mine = await renderBand($, ctx, e, pass)
-    } catch {
-      return passed ? mine : next(e) // a drawing that fails leaves the band to the others
-    }
-    if (passed) return mine
-    const { Box } = $.ui.resolve(e)
-    // The plugins beneath get the rows this part leaves, so the stacked band fits without scrolling.
-    const rest = await next({ ...e, props: { ...e.props, maxRows: Math.max(1, e.props.maxRows - bandRows) } })
-    return <Box flexDirection="column">{mine}{rest}</Box>
+    let mine: unknown = null
+    try { mine = await renderBand($, ctx, e) } catch { /* no row */ }
+    return mine ? mine as never : next(e)
   })
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => renderPane($, ctx, e))
 }

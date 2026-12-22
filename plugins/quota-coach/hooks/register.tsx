@@ -10,19 +10,20 @@ import type { EngineInterface, Register, RenderChildren } from 'claude-code'
 
 import type { Day, Facts, Report, TurnStat, Ui } from '../types'
 import {
-  KEEP_TURNS, NO_CALIBRATION_VALUE, activeTips, addTurn, cacheInfo, credit, estimateTurn, livePct, pickTip, rearm, stampOf, totalTokens, weighted, whyOf,
+  KEEP_TURNS, MINUTE_MS, NO_CALIBRATION_VALUE, activeTips, addTurn, cacheInfo, countedFrom, credit, engineStamp, estimateTurn, livePct, pickTip, rearm, stampOf, totalTokens,
+  weighted, whyOf,
 } from './calc'
-import { bar, fmtLow, fmtPoints, fmtTokens, wholeMinutes } from './calc'
-import type { HighWater, Tip, TipFacts, Usage, Why } from './calc'
+import { bar, fmtLow, fmtPoints, fmtTokens } from './calc'
+import type { Counted, Tip, TipFacts, Usage, Why } from './calc'
 import type { Line } from './report'
 import { readConfig } from './config'
 import type { Config } from './config'
-import { configDirOf, readTodayTranscripts } from './files'
+import { projectsDirFrom, projectsDirOf, readTodayTranscripts } from './files'
 import { TABLES, languageFromSetting } from './i18n'
 import type { Lang, Strings } from './i18n'
 import { prettyModel, tierLabel, tierOf } from './model'
 import { addToDay, buildReport, dateOfKey, dayKey, dayStart, dayStoreKey, emptyDay, expiredKeys, mergeDays, reportLines, sanitizeDay } from './report'
-import { C, reportPlain, tipText } from './view'
+import { C, reportPlain, tipText, whyCostText, whyPlain, whyRows } from './view'
 import type { TipHandlers, WhyHandlers, EstimateView } from './view'
 
 type Els = ReturnType<EngineInterface['ui']['resolve']>
@@ -30,19 +31,21 @@ type Els = ReturnType<EngineInterface['ui']['resolve']>
 const PANE = 'quota-report'
 const NOTICE_MS = 8000
 const TICK_MS = 60_000
+/** The 5-hour figure is as old as the last response: after this long a turn no longer starts from it. */
+const STALE_MS = 5 * MINUTE_MS
 
 const EMPTY_FACTS: Facts = {
-  ctxTokens: null, window: null, ctxPct: null, model: '', fivePct: null, fiveResetsAt: null, agents: 0, cache: null,
+  ctxTokens: null, window: null, model: '', fivePct: null, fiveResetsAt: null, agents: 0, cache: null,
   calibration: NO_CALIBRATION_VALUE, recent: [], working: false,
 }
 const EMPTY_UI: Ui = { card: false, dismissed: [], draft: false, notice: '' }
 
 // Change a tag when the fields of its value change: the engine declines what an earlier version stored.
-const facts = atom({ plugin: 'quota-coach', key: 'facts' } as const, EMPTY_FACTS, { shape: 'facts-2' })
+const facts = atom({ plugin: 'quota-coach', key: 'facts' } as const, EMPTY_FACTS, { shape: 'facts-3' })
 const ui = atom({ plugin: 'quota-coach', key: 'ui' } as const, EMPTY_UI, { shape: 'ui-1' })
 const now = atom({ plugin: 'quota-coach', key: 'now' } as const, 0)
 const lang = atom({ plugin: 'quota-coach', key: 'lang' } as const, null as Lang | null)
-const report = atom({ plugin: 'quota-coach', key: 'report' } as const, null as Report | null, { shape: 'report-1' })
+const report = atom({ plugin: 'quota-coach', key: 'report' } as const, null as Report | null, { shape: 'report-2' })
 const reportDate = atom({ plugin: 'quota-coach', key: 'reportDate' } as const, '')
 
 const warn = ($: EngineInterface, what: string, err: unknown): void => $.ui.log(`${what}: ${String(err)}`, { to: 'debug' })
@@ -68,15 +71,33 @@ async function stringsOf($: EngineInterface, cfg: Config): Promise<Strings> {
 
 /** What one turn adds up while it runs (a reload starts it over). */
 type Turn = {
-  open: boolean; basePct: number | null; baseResets: string | null; spent: number; tokens: number; steps: number; agents: Set<string>; model: string
+  open: boolean
+  /** The `resetsAt` of the 5-hour window known when the turn began. */
+  startResets: string | null
+  /** The 5-hour figure known when the turn began, however old. */
+  startPct: number | null
+  /** The 5-hour figure the turn is measured from, and its window. */
+  basePct: number | null
+  baseResets: string | null
+  /** The figure known at the start was old or missing: the baseline is the first response's, and measuring starts after it. */
+  late: boolean
+  /** Weighted tokens spent before the baseline; null when unknown (then the turn teaches nothing). */
+  skipped: number | null
+  spent: number; tokens: number; steps: number; agents: Set<string>; model: string
 }
-type Remembered = { turn: Turn; gen: number; pruned: boolean }
+/** `readAt`: when the 5-hour figure was last read from a response. `between`: tokens of subagents that finished between turns. */
+type Remembered = { turn: Turn; gen: number; prunedOn: string; readAt: number; between: number }
 
-const CLOSED: Turn = { open: false, basePct: null, baseResets: null, spent: 0, tokens: 0, steps: 0, agents: new Set(), model: '' }
-const newTurn = (basePct: number | null, baseResets: string | null, model: string): Turn => ({ ...CLOSED, open: true, basePct, baseResets, model })
+const CLOSED: Turn = {
+  open: false, startResets: null, startPct: null, basePct: null, baseResets: null, late: false, skipped: 0, spent: 0, tokens: 0, steps: 0, agents: new Set(), model: '',
+}
+const newTurn = (f: Facts, isStale: boolean, model: string): Turn => ({
+  ...CLOSED, open: true, startResets: f.fiveResetsAt, startPct: f.fivePct, basePct: isStale ? null : f.fivePct, baseResets: f.fiveResetsAt, late: isStale || f.fivePct === null, agents: new Set(), model,
+})
 
 const tipFactsOf = (f: Facts, at: number, cfg: Config): TipFacts => ({
-  ctxPct: f.ctxPct, ctxTokens: f.ctxTokens, window: f.window, model: f.model, agentsRunning: f.agents, cache: cacheInfo(f.cache, at),
+  ctxPct: f.ctxTokens !== null && f.window ? Math.min(100, Math.round((f.ctxTokens / f.window) * 100)) : null,
+  ctxTokens: f.ctxTokens, window: f.window, model: f.model, agentsRunning: f.agents, cache: cacheInfo(f.cache, at),
   recent: f.recent, contextThreshold: cfg.contextTipPercent,
 })
 
@@ -88,11 +109,18 @@ const withUsage = (f: Facts, usage: Usage5): Facts => {
   return {
     ...f,
     ctxTokens: usage.context.tokens ?? null,
-    window: usage.context.window,
-    ctxPct: usage.context.percent ?? null,
+    window: usage.context.breakdown?.rawMaxTokens || usage.context.window,
     fivePct: five ? five.percentUsed : null,
     fiveResetsAt: five?.resetsAt ?? null,
+    cache: usage.promptCache ? engineStamp(usage.promptCache) : f.cache,
   }
+}
+
+/** The session's usage with the window auto-compact runs at, which only the breakdown names (a local estimate, no request). */
+async function readUsage($: EngineInterface): Promise<Usage5 | null> {
+  try { return await $.session.usage({ breakdown: 'summary' }) } catch (err) { warn($, 'usage breakdown not read', err) }
+  try { return await $.session.usage() } catch (err) { warn($, 'usage not read', err) }
+  return null
 }
 
 /** How many subagents are running; null when the engine cannot say. */
@@ -106,14 +134,24 @@ async function refreshAgents($: EngineInterface): Promise<void> {
   if ((await read($, facts)).agents !== count) await update($, facts, f => ({ ...f, agents: count }))
 }
 
-/** Reads what the engine knows now (context, the 5-hour window, running subagents, the model) into the facts. Every part is optional. */
-async function refreshFacts($: EngineInterface): Promise<void> {
-  let usage: Usage5 | null = null
-  try { usage = await $.session.usage() } catch (err) { warn($, 'usage not read', err) }
+/** Reads what the engine knows now (context, the 5-hour window, the cache, running subagents, the model) into the facts. Every part is optional; answers the usage. */
+async function refreshFacts($: EngineInterface): Promise<Usage5 | null> {
+  const usage = await readUsage($)
   const agents = await runningAgents($)
   let model: string | null = null
   try { model = await $.session.model() } catch { /* keep the model */ }
   await update($, facts, f => ({ ...(usage ? withUsage(f, usage) : f), agents: agents ?? f.agents, model: model || f.model }))
+  return usage
+}
+
+/** Follows a /model switch made between turns; a running turn names its own model. */
+async function refreshModel($: EngineInterface): Promise<void> {
+  const f = await read($, facts)
+  if (f.working) return
+  try {
+    const model = await $.session.model()
+    if (model && model !== f.model) await refreshFacts($)
+  } catch { /* keep the model */ }
 }
 
 /** A dismissal lasts while its tip keeps applying: once it stops, the dismissed list drops it. */
@@ -142,13 +180,15 @@ async function compactNow($: EngineInterface, cfg: Config): Promise<void> {
     if (done.skip !== undefined) { await notice($, t.compactSkipped(done.skip)); return }
     // The engine reads the new size with the next response: until then it is unknown, and the old tip must not stay.
     const after = done.tokensAfter ?? null
-    await update($, facts, f => ({ ...f, ctxTokens: after, ctxPct: after !== null && f.window ? Math.round((after / f.window) * 100) : null }))
+    await update($, facts, f => ({ ...f, ctxTokens: after }))
     await notice($, t.compactDone)
   } catch (err) {
     warn($, 'compact failed', err)
     try { await notice($, t.compactFailed) } catch { /* nothing more to do */ }
   }
 }
+
+const withKind = (dismissed: string[], kind: Tip['kind']): string[] => (dismissed.includes(kind) ? dismissed : [...dismissed, kind])
 
 /** Types /model sonnet into the prompt, never sends it, and never writes over what the person already typed. */
 async function fillSonnet($: EngineInterface, cfg: Config): Promise<void> {
@@ -159,6 +199,7 @@ async function fillSonnet($: EngineInterface, cfg: Config): Promise<void> {
     if (box.text.trim()) { await notice($, t.fillBusy); return }
     // insert: if the person typed in the meantime, the command goes in beside it instead of over it.
     const filled = await $.prompt.fill({ text: '/model sonnet', mode: 'insert' })
+    if (filled.isFilled) await update($, ui, s => ({ ...s, dismissed: withKind(s.dismissed, 'model') }))
     await notice($, filled.isFilled ? t.fillNotice : t.fillFailed)
   } catch (err) {
     warn($, 'prompt not filled', err)
@@ -167,55 +208,87 @@ async function fillSonnet($: EngineInterface, cfg: Config): Promise<void> {
 }
 
 // ---------- the turn's books ----------
+/** After a late turn's first response: the 5-hour figure it brought is the baseline, so what others used before it is not this turn's. */
+async function takeBaseline($: EngineInterface, turn: Turn, usage: Usage | null | undefined): Promise<void> {
+  const five = (await $.session.usage()).rateLimits.find(r => r.kind === 'five_hour')
+  turn.basePct = five ? five.percentUsed : null
+  turn.baseResets = five?.resetsAt ?? null
+  turn.skipped = usage ? weighted(usage) : null
+}
+
 async function finishTurn($: EngineInterface, mem: Remembered, usage: Usage | undefined, cfg: Config): Promise<void> {
   const turn = mem.turn
   mem.turn = { ...turn, open: false }
   const at = await $.clock.now()
-  if (usage) { turn.spent += weighted(usage); turn.tokens += totalTokens(usage) }
-  await refreshFacts($)
+  if (usage) { turn.spent += weighted(usage); turn.tokens += totalTokens(usage); mem.readAt = at }
+  const reading = await refreshFacts($)
   const after = await read($, facts)
-  // The window the turn started in: when it is another window now, the totals start over; when the starting percentage is unknown the turn teaches nothing.
-  const windowChanged = turn.baseResets !== null && after.fiveResetsAt !== null && turn.baseResets !== after.fiveResetsAt
-  const measured = !windowChanged && turn.basePct !== null && after.fivePct !== null && after.fivePct >= turn.basePct ? after.fivePct - turn.basePct : 0
+  const isOther = (resets: string | null): boolean => resets !== null && after.fiveResetsAt !== null && resets !== after.fiveResetsAt
+  // A late turn of one step has nothing after its baseline to measure.
+  const base = isOther(turn.baseResets) || (turn.late && turn.steps < 2) ? null : turn.basePct
+  const fell = base !== null && after.fivePct !== null && after.fivePct < base
+  const id = await $.session.id().catch(() => '')
+  // A turn the day's books leave out takes no points, so they stay open to another session's turn.
+  const isRecorded = id !== '' && turn.tokens + mem.between > 0
+  const points = base === null || after.fivePct === null || fell || !isRecorded ? null : await creditTurn($, base, after)
+  const isWhole = !turn.late && base !== null && after.fivePct !== null && points === after.fivePct - base
   const model = usage?.model || turn.model || after.model
+  const isSameWindow = turn.startResets !== null && turn.startResets === after.fiveResetsAt
+  const rise = isSameWindow && turn.startPct !== null && after.fivePct !== null && after.fivePct >= turn.startPct ? after.fivePct - turn.startPct : undefined
   const stat: TurnStat = {
-    steps: Math.max(1, turn.steps), output: usage?.output_tokens ?? 0, subagents: turn.agents.size, spent: turn.spent, tokens: turn.tokens, model, at, pct: measured,
+    steps: Math.max(1, turn.steps), output: usage?.output_tokens ?? 0, subagents: turn.agents.size, spent: turn.spent, tokens: turn.tokens, model, at, pct: isWhole ? points : null, ...(rise === undefined ? {} : { rise }),
   }
   await update($, facts, f => ({
     ...f,
     working: mem.turn.open,
     model: model || f.model,
-    cache: stampOf(usage, at, f.cache),
-    calibration: windowChanged ? NO_CALIBRATION_VALUE : turn.spent > 0 ? addTurn(f.calibration, turn.spent, turn.basePct, after.fivePct) : f.calibration,
+    cache: reading?.promptCache ? f.cache : stampOf(usage, at, f.cache),
+    // What was learnt belongs to one window: in another the totals start over.
+    calibration: addTurn(
+      isOther(turn.startResets) || fell ? NO_CALIBRATION_VALUE : f.calibration, turn.spent - (turn.skipped ?? 0), turn.skipped === null ? null : points,
+    ),
     recent: turn.spent > 0 ? [...f.recent, stat].slice(-KEEP_TURNS) : f.recent,
   }))
-  try { await recordDay($, mem, stat, windowChanged ? null : turn.basePct, after.fivePct, after.fiveResetsAt) } catch (err) { warn($, 'day not recorded', err) }
+  if (isRecorded) try { await recordDay($, mem, id, stat, points ?? 0, after.fiveResetsAt) } catch (err) { warn($, 'day not recorded', err) }
   await rearmTips($, cfg)
+}
+
+/** The points this turn is credited with; what is counted already is kept in the store, so two sessions never both count one rise. */
+async function creditTurn($: EngineInterface, base: number, after: Facts): Promise<number> {
+  let counted: Counted | null = null
+  try { counted = countedFrom(await $.store.get('counted')) } catch (err) { warn($, 'counted points not read', err) }
+  const credited = credit(base, after.fivePct, after.fiveResetsAt, counted)
+  if (credited.counted !== counted) {
+    try { await $.store.set('counted', credited.counted) } catch (err) { warn($, 'counted points not kept', err) }
+  }
+  return credited.points
 }
 
 /**
  * The day's books, in this plugin's own store: the share of the 5-hour window each turn moved, by session, model and hour.
- * One record per session and day (two sessions never write one value); a window's high-water mark keeps two sessions
- * from both crediting the same rise.
+ * One record per session and day, so two sessions never write one value.
  */
-async function recordDay(
-  $: EngineInterface, mem: Remembered, stat: TurnStat, base: number | null, after: number | null, resetsAt: string | null,
-): Promise<void> {
-  const id = await $.session.id().catch(() => '')
-  if (!id || stat.tokens <= 0) return
+async function recordDay($: EngineInterface, mem: Remembered, id: string, stat: TurnStat, pct: number, resetsAt: string | null): Promise<void> {
+  const tokens = stat.tokens + mem.between
+  mem.between = 0
   const tz = new Date(stat.at).getTimezoneOffset()
   const date = dayKey(stat.at, tz)
-  const water = await $.store.get('highWater').catch(() => undefined) as HighWater | undefined
-  const hw = water && typeof water.resetsAt === 'string' && typeof water.pct === 'number' ? water : null
-  const credited = credit(base, after, resetsAt, hw)
-  if (credited.hw && credited.hw !== hw) await $.store.set('highWater', credited.hw)
   const key = dayStoreKey(date, id)
   const day = sanitizeDay(await $.store.get(key)) ?? emptyDay()
-  await $.store.set(key, addToDay(day, { id, title: '', tier: tierOf(stat.model), pct: credited.points, tokens: stat.tokens, at: stat.at, resetsAt }, tz))
-  if (!mem.pruned) {
-    mem.pruned = true
-    for (const old of expiredKeys(await $.store.keys())) await $.store.delete(old)
+  await $.store.set(key, addToDay(day, { id, title: '', tier: tierOf(stat.model), pct, tokens, at: stat.at, resetsAt }, tz))
+  if (mem.prunedOn !== date) {
+    mem.prunedOn = date
+    for (const old of expiredKeys(await $.store.keys(), date)) await $.store.delete(old)
   }
+}
+
+/** The projects folder: where this session's own transcript lies, else a guess from the environment. */
+async function projectsDir($: EngineInterface): Promise<string> {
+  try {
+    const own = projectsDirOf((await $.session.info()).transcriptPath)
+    if (own) return own
+  } catch (err) { warn($, 'transcript path not read', err) }
+  return projectsDirFrom(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'), await $.env.get('USERPROFILE'))
 }
 
 async function buildTodaysReport($: EngineInterface, cfg: Config): Promise<{ report: Report; date: string }> {
@@ -233,21 +306,35 @@ async function buildTodaysReport($: EngineInterface, cfg: Config): Promise<{ rep
     }
     day = days.length ? mergeDays(days) : undefined
   } catch (err) { warn($, 'day store not read', err) }
-  const place = configDirOf(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'), await $.env.get('USERPROFILE'))
   const from = dayStart(at, tz)
   // The next local midnight (a day with a clock change is 23 or 25 hours long).
   const next = dayStart(from + 36 * 3_600_000, new Date(from + 36 * 3_600_000).getTimezoneOffset())
-  const uses = await readTodayTranscripts($, place, from, next, (what, err) => warn($, what, err)).catch(() => [])
+  const uses = await readTodayTranscripts($, await projectsDir($), from, next, (what, err) => warn($, what, err)).catch(() => [])
   const label = (tier: ReturnType<typeof tierOf>, model: string): string => (tier === 'other' ? prettyModel(model) || t.untitled : tierLabel(tier))
   return { report: buildReport(day, uses, tz, label), date: key }
 }
 
+/** The card's figures now. */
+const whyNow = (f: Facts, at: number, cfg: Config): Why => whyOf(tipFactsOf(f, at, cfg), f.calibration, f.recent.at(-1) ?? null)
+
+/** Only a finished turn without a 5-hour figure says the plan shows none; before one, nothing has been measured yet. */
+const hasNoWindow = (f: Facts): boolean => f.recent.length > 0 && f.fivePct === null
+
 // ---------- the command ----------
+/** Whether no surface draws this session (a `claude -p` run). */
+async function drawsNowhere($: EngineInterface): Promise<boolean> {
+  try { return (await $.session.surfaces()).length === 0 } catch { return false }
+}
+
 async function runCommand($: EngineInterface, cfg: Config, args: string): Promise<{ text: string }> {
   const t = await stringsOf($, cfg)
   const word = args.trim().toLowerCase()
   if (word === 'why') {
     await refreshFacts($)
+    if (await drawsNowhere($)) {
+      const f = await read($, facts)
+      return { text: whyPlain(t, whyNow(f, await $.clock.now(), cfg), hasNoWindow(f)) }
+    }
     await update($, ui, s => ({ ...s, card: true }))
     return { text: t.whyOpened }
   }
@@ -268,14 +355,15 @@ async function runCommand($: EngineInterface, cfg: Config, args: string): Promis
 
 export const register: Register = (on, options) => {
   const cfg = readConfig(options)
-  const mem: Remembered = { turn: CLOSED, gen: 0, pruned: false }
+  const mem: Remembered = { turn: CLOSED, gen: 0, prunedOn: '', readAt: 0, between: 0 }
+  const forget = (): void => { mem.turn = CLOSED; mem.readAt = 0; mem.between = 0 }
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     try {
       mem.gen += 1
       const gen = mem.gen
-      mem.turn = CLOSED
+      forget()
       await update($, facts, () => EMPTY_FACTS)
       await update($, ui, () => EMPTY_UI)
       await update($, lang, () => null)
@@ -284,7 +372,7 @@ export const register: Register = (on, options) => {
       await update($, now, () => 0)
       await refreshFacts($)
       const t = TABLES[await languageOf($, cfg)]
-      try { await $.command.register({ name: 'quota', description: t.commandDescription, argumentHint: '[why|report]' }) } catch (err) { warn($, 'quota command not registered', err) }
+      try { await $.command.register({ name: 'quota', description: t.commandDescription, argumentHint: '[why|report]', immediate: true }) } catch (err) { warn($, 'quota command not registered', err) }
       // The cache goes cold on its own, and the idle minutes grow: one tick a minute redraws the band.
       $.clock.every(TICK_MS, async () => {
         if (mem.gen !== gen) return
@@ -292,6 +380,7 @@ export const register: Register = (on, options) => {
           const at = await $.clock.now()
           await update($, now, () => at)
           await refreshAgents($)
+          await refreshModel($)
         } catch (err) { warn($, 'tick failed', err) }
       })
     } catch (err) {
@@ -303,7 +392,7 @@ export const register: Register = (on, options) => {
   // A /clear or a resume ends the conversation without a new start in between: what was learnt about it goes with it.
   on('session.end', async ($, e, next) => {
     try {
-      mem.turn = CLOSED
+      forget()
       await update($, facts, () => EMPTY_FACTS)
       await update($, ui, () => EMPTY_UI)
     } catch (err) {
@@ -319,11 +408,13 @@ export const register: Register = (on, options) => {
       await update($, facts, f => ({
         ...f,
         ctxTokens: moved ? (e.context.tokens ?? null) : f.ctxTokens,
-        ctxPct: moved ? (e.context.percent ?? null) : f.ctxPct,
-        window: e.context.window,
+        // The model's window; auto-compact may run below it, and only refreshFacts reads where.
+        window: f.window === null ? e.context.window : Math.min(f.window, e.context.window),
         fivePct: e.rateLimits.length > 0 ? (five ? five.percentUsed : null) : f.fivePct,
         fiveResetsAt: e.rateLimits.length > 0 ? (five?.resetsAt ?? null) : f.fiveResetsAt,
+        cache: e.promptCache ? engineStamp(e.promptCache) : f.cache,
       }))
+      if (e.changed.includes('rateLimits')) mem.readAt = await $.clock.now()
       await refreshAgents($)
       await rearmTips($, cfg)
     } catch (err) {
@@ -337,7 +428,7 @@ export const register: Register = (on, options) => {
       if (e.agentId === undefined) {
         if (!mem.turn.open) {
           const f = await read($, facts)
-          mem.turn = newTurn(f.fivePct, f.fiveResetsAt, e.model)
+          mem.turn = newTurn(f, (await $.clock.now()) - mem.readAt >= STALE_MS, e.model)
           await update($, ui, s => ({ ...s, draft: false, notice: '' }))
         }
         mem.turn.steps += 1
@@ -350,7 +441,12 @@ export const register: Register = (on, options) => {
     } catch (err) {
       warn($, 'turn.step failed', err)
     }
-    return yield* next(e)
+    const answered = yield* next(e)
+    const turn = mem.turn
+    if (e.agentId === undefined && turn.open && turn.late && turn.steps === 1) {
+      try { await takeBaseline($, turn, answered.usage) } catch (err) { warn($, 'baseline not read', err) }
+    }
+    return answered
   })
 
   on('turn.complete', async ($, e, next) => {
@@ -358,7 +454,9 @@ export const register: Register = (on, options) => {
     try {
       const usage = e.usage as Usage | undefined
       if (e.agentId !== undefined) {
-        if (mem.turn.open && usage) { mem.turn.spent += weighted(usage); mem.turn.tokens += totalTokens(usage) }
+        // One that finishes between turns counts for the day, but it is not the next turn's spending.
+        if (usage && mem.turn.open) { mem.turn.spent += weighted(usage); mem.turn.tokens += totalTokens(usage) }
+        else if (usage) mem.between += totalTokens(usage)
         await refreshAgents($)
       } else if (mem.turn.open) {
         await finishTurn($, mem, usage, cfg)
@@ -415,7 +513,9 @@ export const register: Register = (on, options) => {
 async function noteDraft($: EngineInterface, text: string): Promise<void> {
   try {
     const typing = text.trim().length > 0
-    if ((await read($, ui)).draft !== typing) await update($, ui, s => ({ ...s, draft: typing }))
+    if ((await read($, ui)).draft === typing) return
+    await update($, ui, s => ({ ...s, draft: typing }))
+    if (typing) await refreshModel($)
   } catch (err) {
     warn($, 'draft not noted', err)
   }
@@ -436,9 +536,8 @@ async function ownRows($: EngineInterface, e: Parameters<EngineInterface['ui']['
   const rows: RenderChildren[] = []
   let lines = 0
   if (u.card) {
-    const last = f.recent.length ? (f.recent[f.recent.length - 1] ?? null) : null
     // A short band drops the card's explanations and keeps the facts and the buttons.
-    const card = whyCard(els, t, whyOf(tf, f.calibration, last), f.fivePct !== null, maxRows < 14, {
+    const card = whyCard(els, t, whyNow(f, at, cfg), hasNoWindow(f), maxRows < 14, {
       onCompact: guarded($, 'compact press failed', () => compactNow($, cfg)),
       onSonnet: guarded($, 'fill press failed', () => fillSonnet($, cfg)),
       onClose: guarded($, 'close press failed', () => update($, ui, s => ({ ...s, card: false }))),
@@ -453,7 +552,7 @@ async function ownRows($: EngineInterface, e: Parameters<EngineInterface['ui']['
         onAction: f.working ? null : tip.kind === 'context' || tip.kind === 'cache' ? guarded($, 'compact press failed', () => compactNow($, cfg)) : tip.kind === 'model' ? guarded($, 'fill press failed', () => fillSonnet($, cfg)) : null,
         actionLabel: tip.kind === 'model' ? t.btnSonnet : t.btnCompact,
         onWhy: guarded($, 'why press failed', () => update($, ui, s => ({ ...s, card: true }))),
-        onDismiss: guarded($, 'dismiss press failed', () => update($, ui, s => ({ ...s, dismissed: s.dismissed.includes(tip.kind) ? s.dismissed : [...s.dismissed, tip.kind] }))),
+        onDismiss: guarded($, 'dismiss press failed', () => update($, ui, s => ({ ...s, dismissed: withKind(s.dismissed, tip.kind) }))),
       }))
       lines += 1
     }
@@ -461,9 +560,9 @@ async function ownRows($: EngineInterface, e: Parameters<EngineInterface['ui']['
   if (u.notice) { rows.push(noticeRow(els, u.notice)); lines += 1 }
   const five = livePct(f.fivePct, f.fiveResetsAt, at)
   if (cfg.estimate && u.draft && !f.working && five !== null) {
-    const est = estimateTurn(f.calibration, f.ctxTokens, f.recent, cacheInfo(f.cache, at).state, f.model)
+    const est = estimateTurn(f.calibration, f.ctxTokens, f.recent, tf.cache, f.model)
     if (est && f.ctxTokens !== null) {
-      rows.push(estimateRow(els, t, { est, fivePct: five, model: f.model, ctxTokens: f.ctxTokens, cold: cacheInfo(f.cache, at).state === 'cold' }))
+      rows.push(estimateRow(els, t, { est, fivePct: five, model: f.model, ctxTokens: f.ctxTokens, cold: tf.cache.state === 'cold' }))
       lines += 2
     }
   }
@@ -485,38 +584,18 @@ function tipRow(els: Els, t: Strings, tip: Tip, model: string, act: TipHandlers)
 }
 
 /** The card: the cost of the last turn, then one row per cause with a short reason, then the actions. */
-function whyCard(els: Els, t: Strings, w: Why, hasWindow: boolean, compact: boolean, act: WhyHandlers): { node: RenderChildren; lines: number } {
+function whyCard(els: Els, t: Strings, w: Why, noWindow: boolean, compact: boolean, act: WhyHandlers): { node: RenderChildren; lines: number } {
   const { Box, Text, Button } = els
-  const model = prettyModel(w.model) || '?'
-  const turnRow = w.lastTurn ? [{ name: t.rowTurn, value: t.turnValue(w.lastTurn.steps, fmtTokens(w.lastTurn.tokens)), note: '', hot: false }] : []
-  const all: Array<{ name: string; value: string; note: string; hot: boolean }> = [
-    {
-      name: t.rowContext,
-      value: w.ctxTokens !== null && w.window !== null ? t.contextValue(fmtTokens(w.ctxTokens), fmtTokens(w.window), String(Math.round(w.ctxPct ?? 0))) : t.contextUnknown,
-      note: w.ctxTokens !== null ? t.contextNote(fmtTokens(w.ctxTokens)) : '',
-      hot: (w.ctxPct ?? 0) >= 70,
-    },
-    { name: t.rowModel, value: model, note: w.timesSonnet > 1.2 ? t.modelNote(Math.round(w.timesSonnet * 10) / 10) : t.modelNoteCheap, hot: w.timesSonnet > 1.2 },
-    { name: t.rowAgents, value: t.agentsValue(w.agentsRunning, w.agentsLastTurn), note: w.agentsRunning + w.agentsLastTurn > 0 ? t.agentsNote : '', hot: w.agentsRunning >= 3 },
-    {
-      name: t.rowCache,
-      value: w.cache.state === 'warm' ? t.cacheWarm(Math.max(1, wholeMinutes(w.cache.leftMs))) : w.cache.state === 'cold' ? t.cacheCold(wholeMinutes(w.cache.idleMs)) : t.cacheUnknown,
-      note: w.cache.state === 'warm' ? t.cacheNoteWarm : w.cache.state === 'cold' ? t.cacheNoteCold : '',
-      hot: w.cache.state === 'cold',
-    },
-    ...turnRow,
-  ]
-  const rows = compact ? all.map(r => ({ ...r, note: '' })) : all
-  const lines = 2 + (hasWindow ? 0 : 1) + rows.reduce((n, r) => n + (r.note ? 2 : 1), 0)
-  const cost = t.whyCost(w.lastTurnPct === null ? null : fmtPoints(w.lastTurnPct), w.avgTurnPct === null ? null : fmtPoints(w.avgTurnPct))
+  const rows = whyRows(t, w).map(r => (compact ? { ...r, note: '' } : r))
+  const lines = 2 + (noWindow ? 1 : 0) + rows.reduce((n, r) => n + (r.note ? 2 : 1), 0)
   const node = (
     <Box flexDirection="column">
       <Box flexDirection="row" gap={1}>
         <Text color={C.orange} weight="bold" mono>✦</Text>
         <Text color={C.fg} weight="bold" mono>{t.whyTitle}</Text>
-        <Text color={C.yellow} weight="bold" mono>{cost}</Text>
+        <Text color={C.yellow} weight="bold" mono>{whyCostText(t, w)}</Text>
       </Box>
-      {hasWindow ? null : <Text color={C.comment} mono>{`  ${t.whyUnknown}`}</Text>}
+      {noWindow ? <Text color={C.comment} mono>{`  ${t.whyUnknown}`}</Text> : null}
       {rows.map(r => (
         <Box key={r.name} flexDirection="column">
           <Box flexDirection="row" gap={1}>

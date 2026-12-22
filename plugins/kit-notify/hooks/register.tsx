@@ -3,7 +3,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
 import type { AwayCard, AwayEvent, QueueItem } from '../types'
 import {
-  NEEDS_LOOKING_MS, QUEUE_MAX, TEXT_MAX, addEvent, addToQueue, awayMinutes, cardEvents, clampOption, clockText, cleanPrompt,
+  NEEDS_LOOKING_MS, QUEUE_MAX, TEXT_MAX, addEvent, addToQueue, askText, awayMinutes, cardEvents, clampOption, clockText, cleanPrompt,
   countEvents, decideDrain, detectPlatform, flag, isCardCompact, isLooking, isNeedsYou, isPerson, isQuiet, minuteOfDay, oneLine,
   parseQuietHours, parseQueueArgs, planQueue, playerCommands, removeById, removeNth, resolveQuestions, shortLine,
   shouldAlertDone, shouldShowCard, soundFile,
@@ -19,6 +19,7 @@ const SENT_GAP_MS = 1_500 // two prompts are never sent closer together than thi
 // A send asked for from a command or a press waits for a later event: the engine refuses a prompt submitted from inside
 // a command.run hook (it would wait on the turn that hook holds). A send from turn.complete or a timer is allowed.
 const SOON_MS = 50
+const SAME_ASK_MS = 5_000 // agents that ask together ring once
 const LINE_MAX = 200
 const WIDE = 90 // columns from which one row holds all the queue's buttons
 
@@ -54,8 +55,10 @@ type Ctx = {
   lastTyped: number
   /** What happened since they were last here, oldest first. */
   events: AwayEvent[]
-  /** A permission prompt or question is open (its text, when it came). */
-  question: { text: string; at: number } | null
+  /** A permission prompt or question is open: its text, when it came, for which tool when known, and whether it rang. */
+  question: { text: string; at: number; tool?: string; hasRung?: boolean } | null
+  /** What the session is doing, in Claude Code's own words; undefined on a version that does not say. */
+  status?: string
   /** Main-loop turns started, to see whether a send began one. */
   turns: number
   lastSentAt: number
@@ -127,22 +130,25 @@ async function playSound($: EngineInterface, ctx: Ctx, kind: 'done' | 'needs') {
   try { await $.audio.play({ asset: rel }) } catch { /* nothing can play here: stay silent */ }
 }
 
-/** One alert: dropped in quiet hours or while the person is typing, else a notification and a sound. */
-async function alert($: EngineInterface, ctx: Ctx, kind: 'done' | 'needs', body: string) {
+/** One alert: dropped (false) in quiet hours or while the person is typing, else a notification and a sound. */
+async function alert($: EngineInterface, ctx: Ctx, kind: 'done' | 'needs', body: string): Promise<boolean> {
   await ensureReady($, ctx)
   const now = await $.clock.now()
-  if (isQuiet(ctx.cfg.quiet, minuteOfDay(now)) || isLooking(now, ctx.lastTyped, kind === 'needs' ? NEEDS_LOOKING_MS : undefined)) return
+  if (isQuiet(ctx.cfg.quiet, minuteOfDay(now)) || isLooking(now, ctx.lastTyped, kind === 'needs' ? NEEDS_LOOKING_MS : undefined)) return false
   // With details off nothing says what the work is about, the project's name included.
   const project = ctx.cfg.notifyDetails ? ctx.project : ''
   const title = kind === 'done' ? ctx.t.doneTitle(project) : ctx.t.needsTitle(project)
   if (ctx.cfg.sound) void playSound($, ctx, kind).catch(() => undefined)
   if (ctx.cfg.notify) {
+    // Turned off in Claude Code's own settings is the person's call; no channel at all gets an in-app line instead.
+    let isShown = false
     try {
       const sent = await $.ui.notify(body, { title, key: `kit-notify-${kind}` })
-      // Turned off in Claude Code's own settings is the person's call; no channel at all gets an in-app line instead.
-      if (!sent.isSent && sent.reason !== 'disabled') $.ui.toast(`${title}: ${body}`)
+      isShown = sent.isSent || sent.reason === 'disabled'
     } catch (err) { $.ui.log(`kit-notify: no notification: ${reason(err)}`, { to: 'debug' }) }
+    if (!isShown) $.ui.toast(`${title}: ${body}`)
   }
+  return true
 }
 
 // --- presence and the welcome-back card -------------------------------------------------------------------------------
@@ -171,13 +177,29 @@ function questionDone($: EngineInterface, ctx: Ctx, isDrainWanted = true) {
   if (had && isDrainWanted) scheduleDrain($, ctx)
 }
 
-async function needsYou($: EngineInterface, ctx: Ctx, text: string, detail: string) {
-  await ensureReady($, ctx)
+/** Something happened that ends an ask, unless Claude Code says one is still open or it was about another tool. */
+function maybeAnswered($: EngineInterface, ctx: Ctx, isDrainWanted: boolean, tool?: string) {
+  if (ctx.status === 'waiting') return
+  if (ctx.status === undefined && tool && ctx.question?.tool && ctx.question.tool !== tool) return
+  questionDone($, ctx, isDrainWanted)
+}
+
+/**
+ * Claude asks for something. `tool`: from a PermissionRequest, a new ask. Without it a reminder: of the open ask, which
+ * rings only if the ask itself did not (the person was typing), or of one that nothing announced. `isServerRequest`: an MCP
+ * server's form or browser request, which can come while another ask is open.
+ */
+async function needsYou($: EngineInterface, ctx: Ctx, text: string, tool?: string, isServerRequest = false) {
   const now = await $.clock.now()
-  if (ctx.question && now - ctx.question.at < 5_000) return // the same prompt, heard twice
-  ctx.question = { text, at: now }
-  ctx.events = addEvent(ctx.events, { id: newId(ctx, now), kind: 'question', at: now, text })
-  await alert($, ctx, 'needs', ctx.cfg.notifyDetails ? detail : ctx.t.needsBody)
+  const isNew = !ctx.question || (tool !== undefined && now - ctx.question.at >= SAME_ASK_MS)
+    || (isServerRequest && (ctx.question.tool !== undefined || ctx.question.text !== text))
+  if (!isNew && (tool !== undefined || ctx.question?.hasRung)) return
+  if (isNew) {
+    ctx.question = { text, at: now, tool }
+    ctx.events = addEvent(resolveQuestions(ctx.events), { id: newId(ctx, now), kind: 'question', at: now, text })
+  }
+  const ask = ctx.question!
+  ask.hasRung = await alert($, ctx, 'needs', (ctx.cfg.notifyDetails && ask.text) || ctx.t.needsBody)
 }
 
 // --- the queue --------------------------------------------------------------------------------------------------------
@@ -302,7 +324,9 @@ async function addTyped($: EngineInterface, ctx: Ctx) {
   if (!added.ok) return toast(added.text) // the text stays in the box
   let isCleared = false
   try { isCleared = (await $.prompt.fill({ text: '' })).isFilled } catch { /* the box keeps the text */ }
-  if (!isCleared) toast(ctx.t.boxNotCleared)
+  if (!isCleared) return toast(ctx.t.boxNotCleared)
+  await setHasDraft($, false)
+  scheduleDrain($, ctx) // the turn may have ended while the box still held the text
 }
 
 async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<string> {
@@ -326,7 +350,7 @@ async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<s
     case 'pause': return setPaused($, ctx, true)
     case 'resume': return setPaused($, ctx, false)
     case 'next': return sendFirstNow($, ctx)
-    default: return t.usage
+    default: return rest ? `${t.nothingChanged(rest)}\n${t.usage}` : t.usage
   }
 }
 
@@ -478,15 +502,25 @@ export const register: Register = (on, options) => {
     return box
   })
 
-  // The box emptied by something other than an edit (a clear, a submit, an undo).
-  on('prompt.change', async ($, e, next) => {
+  // Newer events are heard through a glob: a name an older Claude Code does not know would keep the whole module from
+  // loading. The matcher keeps the glob off every other event of the namespace.
+  // The box changed by something other than an edit (a clear, a submit, an undo, a plugin).
+  on('prompt.*', { origin: { kind: /^(?!composer$)/ } }, async ($, e, next) => {
+    if (!next.is('prompt.change', e)) return next(e)
     try {
-      if (e.origin?.kind !== 'plugin') {
-        const has = String(e.text ?? '').trim() !== ''
-        await setHasDraft($, has)
-        if (!has && (await read($, queueAtom)).length > 0) scheduleDrain($, ctx)
-      }
+      const has = String(e.text ?? '').trim() !== ''
+      await setHasDraft($, has)
+      if (!has && (await read($, queueAtom)).length > 0) scheduleDrain($, ctx)
     } catch { /* best effort */ }
+    return next(e)
+  })
+
+  // Claude Code's word on whether an ask is open: a refusal raises nothing else.
+  on('session.*', { status: /./ }, ($, e, next) => {
+    if (next.is('session.state', e)) {
+      ctx.status = e.status
+      if (e.status !== 'waiting') questionDone($, ctx)
+    }
     return next(e)
   })
 
@@ -496,7 +530,7 @@ export const register: Register = (on, options) => {
       if (isPerson(e.origin)) {
         await noteActive($, ctx)
         await setHasDraft($, false)
-        questionDone($, ctx, false)
+        maybeAnswered($, ctx, false)
       }
     } catch { /* presence is best effort */ }
     return next(e)
@@ -515,7 +549,7 @@ export const register: Register = (on, options) => {
     try {
       await ensureReady($, ctx)
       await update($, runningAtom, () => false)
-      questionDone($, ctx, false)
+      maybeAnswered($, ctx, false)
       const now = await $.clock.now()
       if (e.reason === 'answer') {
         const line = shortLine(e.answer, LINE_MAX)
@@ -526,7 +560,7 @@ export const register: Register = (on, options) => {
       } else if ((await read($, queueAtom)).length > 0) {
         // Stopped, failed or refused: do not send the next prompt behind the person's back.
         await update($, pausedAtom, () => true)
-        $.ui.toast(ctx.t.stoppedPause)
+        $.ui.toast(e.reason === 'error' ? ctx.t.errorPause : e.reason === 'refusal' ? ctx.t.refusalPause : ctx.t.stoppedPause)
       }
     } catch (err) {
       $.ui.log(`kit-notify: turn end not handled: ${reason(err)}`, { to: 'debug' })
@@ -539,8 +573,8 @@ export const register: Register = (on, options) => {
   on('classic.Notification', async ($, e, next) => {
     try {
       if (isNeedsYou(e.notification_type)) {
-        const message = shortLine(e.message, LINE_MAX)
-        await needsYou($, ctx, message, message || ctx.t.needsBody)
+        await ensureReady($, ctx)
+        await needsYou($, ctx, shortLine(e.message, LINE_MAX), undefined, e.notification_type !== 'permission_prompt')
       }
     } catch (err) { $.ui.log(`kit-notify: notification not handled: ${reason(err)}`, { to: 'debug' }) }
     return next(e)
@@ -549,16 +583,14 @@ export const register: Register = (on, options) => {
   on('classic.PermissionRequest', async ($, e, next) => {
     try {
       await ensureReady($, ctx)
-      const tool = shortLine(e.tool_name, 60)
-      const text = tool ? ctx.t.needsTool(tool) : ctx.t.needsBody
-      await needsYou($, ctx, text, text)
+      await needsYou($, ctx, askText(ctx.t, e.tool_name, e.tool_input), String(e.tool_name ?? ''))
     } catch (err) { $.ui.log(`kit-notify: permission prompt not handled: ${reason(err)}`, { to: 'debug' }) }
     return next(e)
   })
 
-  // A tool ran after an ask: the prompt was answered.
+  // A tool ran after an ask: the prompt was answered, on a version that does not say so itself.
   on('classic.PostToolUse', ($, e, next) => {
-    try { questionDone($, ctx) } catch { /* best effort */ }
+    try { maybeAnswered($, ctx, true, e.tool_name) } catch { /* best effort */ }
     return next(e)
   })
 

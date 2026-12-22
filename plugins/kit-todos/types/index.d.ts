@@ -38,7 +38,11 @@ export type Snapshot = {
   loadedAt: number
   /** Why the todos file could not be read, or null. Shown in the pane and by /todo. */
   problem: string | null
+  /** The day (YYYY-MM-DD) "Hide today" was last pressed in this project, by any session. */
+  hiddenDay?: string
 }
+/** A task given to Claude with "Do it now" or "Draft": its id and its place in the file. */
+export type HandedOff = { id: string; index: number }
 
 declare module 'claude-code' {
   interface PluginState {
@@ -47,6 +51,8 @@ declare module 'claude-code' {
       snapshot: Shaped<Snapshot | null>
       /** The numbered list the last /todo printed in this session, so /todo done <n> marks what was seen. */
       shown: Shown[] | null
+      /** Tasks given to Claude in this session, the only ones its reply may mark done. */
+      handedOff: HandedOff[]
       /** Open tasks the pane draws; "Show more" raises it. */
       paneLimit: number
       /** Tasks Claude proposed that the person has not added or dismissed yet (10 at most). */

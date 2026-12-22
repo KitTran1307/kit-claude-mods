@@ -3,22 +3,16 @@
 
 import type { EngineInterface } from 'claude-code'
 
-import type { FileChange, SessionChanges, Unpushed } from '../types'
-import { deltaFiles, parseCommits, parseCount, parseNumstat, unpushedOf } from './data'
-import type { Baseline, Message } from './data'
+import type { FileChange, SessionChanges, Snapshot, Unpushed } from '../types'
+import { EMPTY_TREE, HISTORY_FORMAT, REFLOG_FORMAT, areAllInHead, deltaFiles, firstOfEach, joinFiles, linesOf, ownCommits, parseCommits, parseCount, parseNumstat, unpushedOf, untrackedFiles } from './data'
+import type { Made, Message } from './data'
 
 const GIT_TIMEOUT = 5_000
 
-export type Snapshot = {
-  vcs: string
-  root: string
-  rev: string | null
-  branch: string | null
-  /** Per-file numbers of the uncommitted changes at that moment. */
-  files: Baseline
-  /** False when version control could not list the changes (they are then not subtracted later). */
-  filesKnown: boolean
-}
+/** Reflog entries read: more moves of HEAD than any turn or ordinary session makes. */
+const REFLOG_MAX = 500
+/** The most conversation rows the engine gives in one read. */
+const ROWS_MAX = 4_096
 
 /** Runs read-only git (no shell; the engine runs it with repo hooks off). Never throws. */
 export async function git($: EngineInterface, args: string[], cwd?: string): Promise<{ ok: boolean; out: string }> {
@@ -47,62 +41,106 @@ export async function newestRow($: EngineInterface): Promise<string | null | und
   }
 }
 
-/** Where a working copy stands now: its system, root, revision and the uncommitted changes. Null when it is in no repository. */
-export async function snapshotOf($: EngineInterface, cwd: string): Promise<Snapshot | null> {
+type Copy = { vcs: string; root: string; revision: string | null }
+
+/** The uncommitted changes of a working copy; null when they cannot be listed. */
+async function uncommitted($: EngineInterface, cwd: string, copy: Copy): Promise<FileChange[] | null> {
   try {
-    const copy = await $.vcs.detect({ path: cwd })
-    if (!copy) return null
-    const files: Baseline = {}
-    let filesKnown = true
-    try {
-      const d = await $.vcs.diff({ path: cwd, vcs: copy.vcs, base: 'head', isStatOnly: true })
-      if (d.files) for (const f of d.files) files[f.path] = { a: f.added, r: f.removed }
-      else filesKnown = false
-    } catch {
-      filesKnown = false
-    }
-    return { vcs: copy.vcs, root: copy.root, rev: copy.revision, branch: copy.branch, files, filesKnown }
-  } catch {
-    return null
-  }
+    const d = await $.vcs.diff({ path: cwd, vcs: copy.vcs, base: 'head', isStatOnly: true })
+    if (d.files) return d.files.map(f => ({ path: f.path, added: f.added, removed: f.removed, ...(f.isBinary ? { isBinary: true } : {}), ...(f.isUntracked ? { isNew: true } : {}) }))
+  } catch { /* git is asked instead */ }
+  // Older versions of Claude Code (2.1.330 for one) find a git repository but do not list its changes.
+  if (copy.vcs !== 'git') return null
+  const [diff, others] = await Promise.all([
+    git($, ['diff', '--numstat', copy.revision ?? EMPTY_TREE, '--'], copy.root),
+    git($, ['ls-files', '--others', '--exclude-standard'], copy.root),
+  ])
+  return diff.ok && others.ok ? [...parseNumstat(diff.out), ...untrackedFiles(others.out)] : null
 }
 
-export type Changed = { files: FileChange[] | null; commitsMade: number; vcs: string | null; root: string | null; branch: string | null }
-
-/**
- * What changed in the working copy since a snapshot: its uncommitted files, plus (when git moved HEAD since, commits
- * were made) everything between the snapshot's revision and the working tree. Files already changed at the snapshot
- * are left out unless they changed again.
- */
-export async function changesSince($: EngineInterface, cwd: string, base: Snapshot | null): Promise<Changed> {
-  const none: Changed = { files: null, commitsMade: 0, vcs: null, root: null, branch: null }
+/** Where a working copy stands now: its system, root, revision and the uncommitted changes. */
+export async function snapshotOf($: EngineInterface, cwd: string): Promise<Snapshot> {
+  const at = await $.clock.now()
   try {
     const copy = await $.vcs.detect({ path: cwd })
-    if (!copy) return none
-    const out: Changed = { files: null, commitsMade: 0, vcs: copy.vcs, root: copy.root, branch: copy.branch }
-    let end: FileChange[] | null = null
-    let untracked: FileChange[] = []
-    try {
-      const d = await $.vcs.diff({ path: cwd, vcs: copy.vcs, base: 'head', isStatOnly: true })
-      if (d.files) {
-        end = d.files.map(f => ({ path: f.path, added: f.added, removed: f.removed, ...(f.isBinary ? { isBinary: true } : {}), ...(f.isUntracked ? { isNew: true } : {}) }))
-        untracked = end.filter(f => f.isNew)
+    if (copy) {
+      const files = await uncommitted($, cwd, copy)
+      return {
+        at, vcs: copy.vcs, root: copy.root, rev: copy.revision, branch: copy.branch,
+        files: Object.fromEntries((files ?? []).map(f => [f.path, { a: f.added, r: f.removed }])), filesKnown: files !== null,
       }
-    } catch { /* unknown */ }
-    const moved = !!base?.rev && !!copy.revision && base.rev !== copy.revision
-    if (moved && copy.vcs === 'git' && base?.rev) {
-      const diff = await git($, ['diff', '--numstat', base.rev], copy.root)
-      if (diff.ok) {
-        const seen = new Set<string>()
-        end = [...parseNumstat(diff.out), ...untracked].filter(f => (seen.has(f.path) ? false : (seen.add(f.path), true)))
-      }
-      const count = await git($, ['rev-list', '--count', `${base.rev}..HEAD`], copy.root)
-      out.commitsMade = (count.ok ? parseCount(count.out) : null) ?? 0
     }
-    out.files = end ? deltaFiles(end, base && base.filesKnown ? base.files : {}) : null
-    return out
+  } catch { /* no version control to ask */ }
+  return { at, vcs: null, root: null, rev: null, branch: null, files: {}, filesKnown: false }
+}
+
+export type Changed = {
+  files: FileChange[] | null
+  /** The same list before the files that were already changed at the snapshot are left out. */
+  all: FileChange[]
+  commitsMade: number
+  vcs: string | null
+  root: string | null
+  branch: string | null
+}
+
+export const NOTHING_KNOWN: Changed = { files: null, all: [], commitsMade: 0, vcs: null, root: null, branch: null }
+
+/** The commits that none of the refs reach; null when git cannot say. */
+async function outside($: EngineInterface, commits: Made[], refs: string[], root: string): Promise<Set<string> | null> {
+  if (!commits.length) return new Set()
+  const r = await git($, ['rev-list', ...commits.map(c => c.hash), '--not', ...refs, '--'], root)
+  return r.ok ? new Set(r.out.split(/\s+/)) : null
+}
+
+/**
+ * What changed in the working copy since a snapshot: its uncommitted files and what the commits made since then hold. Commits that
+ * came with a pull, a branch switch or another worktree are not counted (see ownCommits), nor are commits taken back. Files already
+ * changed at the snapshot are left out unless their numbers moved.
+ */
+export async function changesSince($: EngineInterface, cwd: string, base: Snapshot | null): Promise<Changed> {
+  try {
+    const copy = await $.vcs.detect({ path: cwd })
+    if (!copy) return NOTHING_KNOWN
+    const now = await uncommitted($, cwd, copy)
+    let tracked = (now ?? []).filter(f => !f.isNew)
+    const committed: FileChange[][] = []
+    const elsewhere: FileChange[][] = []
+    let commitsMade = 0
+    // Another root is another working copy: the snapshot's revision and files say nothing about it.
+    const here = base?.root === copy.root ? base : null
+    // Read even when HEAD is back where it was: the commits can be on another branch.
+    if (base && copy.vcs === 'git' && copy.revision) {
+      const log = await git($, ['log', '-g', '-n', String(REFLOG_MAX), '--date=unix', `--format=${REFLOG_FORMAT}`, 'HEAD', '--'], copy.root)
+      // No reflog (turned off, or expired): the commits since then as the history dates them.
+      const history = log.out.trim() ? log
+        : await git($, ['log', '-n', String(REFLOG_MAX), '--no-merges', `--format=${HISTORY_FORMAT}`, 'HEAD', ...(here?.rev ? [`^${here.rev}`] : []), '--'], copy.root)
+      const own = ownCommits(history.ok ? history.out : '', base.at, here?.rev ?? null)
+      const gone = await outside($, own.made.filter(c => c.isDoubtful), ['HEAD', '--branches'], copy.root)
+      const made = own.made.filter(c => !c.isDoubtful || (gone !== null && !gone.has(c.hash)))
+      commitsMade = made.length
+      const away = areAllInHead(made, own) ? null : await outside($, made, ['HEAD'], copy.root)
+      for (const [i, spans] of linesOf(made, away ?? new Set(), own.parents).entries()) {
+        const line: FileChange[][] = []
+        for (const span of spans) {
+          // What ends at HEAD is compared with the working tree, so the uncommitted changes of known files are in it already.
+          const isCurrent = span.to === own.head
+          const diff = await git($, ['diff', '--numstat', span.from, ...(isCurrent ? [] : [span.to]), '--'], copy.root)
+          if (!diff.ok) continue
+          line.push(parseNumstat(diff.out))
+          if (isCurrent) tracked = []
+        }
+        if (i === 0) committed.push(...line)
+        else if (line.length) elsewhere.push(joinFiles(...line))
+      }
+    }
+    const inPlace = joinFiles(...committed, tracked, (now ?? []).filter(f => f.isNew))
+    const before = here?.filesKnown ? here.files : {}
+    const all = firstOfEach(inPlace, ...elsewhere)
+    const files = now || committed.length || elsewhere.length ? firstOfEach(...[inPlace, ...elsewhere].map(l => deltaFiles(l, before))) : null
+    return { files, all, commitsMade, vcs: copy.vcs, root: copy.root, branch: copy.branch }
   } catch {
-    return none
+    return NOTHING_KNOWN
   }
 }
 
@@ -131,12 +169,19 @@ export async function readUnpushed($: EngineInterface, root: string | null): Pro
   }
 }
 
-/** The conversation rows after a row id (all rows when there was none). Empty when the mark is unknown (null) or the engine cannot say. */
+/**
+ * The conversation rows after a row id (all rows when there was none). Empty when the mark is unknown (null) or the engine cannot say.
+ * A row the engine cannot read on from was cut by a compaction: every row that is left is then newer than it.
+ */
 export async function rowsAfter($: EngineInterface, uuid: string | null | undefined): Promise<Message[]> {
   if (uuid === null) return []
   try {
-    const rows = uuid ? await $.session.messages({ after: uuid }) : await $.session.messages()
-    if (!Array.isArray(rows)) return []
+    let rows = uuid ? await $.session.messages({ after: uuid }) : await $.session.messages()
+    if (!Array.isArray(rows)) {
+      rows = await $.session.messages({ last: ROWS_MAX })
+      if (!Array.isArray(rows)) return []
+      rows = rows.slice(rows.findIndex(r => r.uuid === uuid) + 1)
+    }
     return rows.map(r => ({ role: r.role, text: r.text, toolUses: (r.toolUses ?? []) as Message['toolUses'] }))
   } catch {
     return []
@@ -146,5 +191,5 @@ export async function rowsAfter($: EngineInterface, uuid: string | null | undefi
 /** What the session changed since it started. */
 export async function sessionChanges($: EngineInterface, cwd: string, base: Snapshot | null, now: number): Promise<SessionChanges> {
   const changed = await changesSince($, cwd, base)
-  return { at: now, files: changed.files, commitsMade: changed.commitsMade, unpushed: await readUnpushed($, changed.vcs === 'git' ? changed.root : null) }
+  return { at: now, files: changed.files, ...(changed.vcs && !changed.files ? { isUnread: true as const } : {}), commitsMade: changed.commitsMade, unpushed: await readUnpushed($, changed.vcs === 'git' ? changed.root : null) }
 }

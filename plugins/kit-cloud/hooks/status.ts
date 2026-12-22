@@ -27,6 +27,8 @@ export type HubRow = {
   ownerSessionId?: string
   /** A repo row (kind 'repo') with discover is a repository watch. */
   discover?: boolean
+  /** A watch whose session is gone, with no other to take it (cloud-pilot after 1.18.0). */
+  orphaned?: boolean
   pr?: number
   /** An open PR (cloud-pilot 1.12+): a draft; ready = the hub told the local session to merge it (ready-to-merge). */
   draft?: boolean
@@ -136,6 +138,8 @@ export function agoText(startedEpoch: number, nowEpoch: number): string {
 export function githubNote(message: unknown, t: Strings = EN): string {
   const m = typeof message === 'string' ? message : ''
   if (!m.trim()) return ''
+  // First: gh reports a used-up limit as an HTTP 403 too, and it ends by itself.
+  if (/rate limit|HTTP 429/i.test(m)) return t.ghLimited
   if (/gh auth login|not logged in|authentication|HTTP 401|bad credentials/i.test(m)) return t.ghSignedOut
   if (/ENOENT|not recognized|command not found|no such file/i.test(m)) return t.ghMissing
   if (/error connecting|could not resolve|ENOTFOUND|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|timed? ?out|network/i.test(m)) return t.ghOffline
@@ -503,11 +507,34 @@ export const MARK: Record<CloudState, { mark: string; color: string; word: strin
   untracked: { mark: '○', color: 'inactive', word: EN.word.untracked },
 }
 
-/** Cut to a width by characters, with an ellipsis; pads to the width. */
+// Combining marks, joiners, the vowel and final jamo of decomposed Korean, skin tones, the tags of a region's flag.
+const NO_CELL = /^[\p{Mn}\p{Me}\u1160-\u11FF\u200B-\u200F\u2060\uFEFF\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]$/u
+// East Asian wide and fullwidth, and emoji; a flag is two regional indicators of one cell each.
+const TWO_CELLS = /^(?![\u{1F1E6}-\u{1F1FF}])[\p{Emoji_Presentation}\u1100-\u115F\u2E80-\u303E\u3041-\uA4CF\uA960-\uA97F\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE6F\uFF01-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]$/u
+
+// Emoji joined into one picture (a family, a profession), and a flag's two letters: drawn and cut as one.
+const EMOJI = String.raw`\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]*`
+const JOINED = String.raw`${EMOJI}(?:\u200D${EMOJI})+|\p{Regional_Indicator}{2}`
+const IS_JOINED = new RegExp(`^(?:${JOINED})$`, 'u')
+const CHARS = new RegExp(`${JOINED}|[^]`, 'gu')
+/** A text's characters, a joined emoji as one. */
+export const charsOf = (s: string): string[] => s.match(CHARS) ?? []
+
+/** The cells one character (of charsOf) takes on a terminal: 0, 1 or 2. */
+export const charWidth = (c: string): number => (c <= '~' ? 1 : IS_JOINED.test(c) ? 2 : NO_CELL.test(c) ? 0 : TWO_CELLS.test(c) ? 2 : 1)
+
+/** Cut to a width in terminal cells, with an ellipsis; pads to the width. */
 export function fit(s: string, w: number): string {
   // Control characters (ESC, OSC...) from GitHub text never reach the screen.
-  const chars = [...String(s).replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001F\u007F-\u009F]/g, '')]
-  return (chars.length > w ? chars.slice(0, Math.max(0, w - 1)).join('') + '…' : chars.join('')).padEnd(w)
+  const chars = charsOf(String(s).replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001F\u007F-\u009F]/g, ''))
+  // U+FE0F draws the one-cell symbol before it as a two-cell emoji.
+  const widths = chars.map((c, i) => (c === '\uFE0F' && charWidth(chars[i - 1] ?? '') === 1 ? 1 : charWidth(c)))
+  const total = widths.reduce((n, x) => n + x, 0)
+  if (total <= w) return chars.join('') + ' '.repeat(w - total)
+  let used = 0
+  let n = 0
+  while (used + widths[n]! < w) used += widths[n++]!
+  return chars.slice(0, n).join('') + '…' + ' '.repeat(Math.max(0, w - 1 - used))
 }
 
 /**
@@ -563,9 +590,9 @@ export function inScope(row: { account?: string; repoRoot?: string; repo?: strin
   return name !== '' && name.toLowerCase() === scope.repo.toLowerCase()
 }
 
-/** "owner/name" from a GitHub remote URL (https, ssh, git@), or '' for anything else. */
+/** "owner/name" from a GitHub remote URL (https, ssh, git@, ssh over port 443, and in the ssh forms only an alias like github.com-work), or '' for anything else. */
 export function ghSlug(remote: string): string {
-  const m = /github\.com[:/]+([A-Za-z0-9][\w.-]*)\/([A-Za-z0-9][\w.-]*?)(?:\.git)?\/?$/i.exec(String(remote).trim())
+  const m = /(?:(?:^|[@/])(?:www\.|ssh\.)?github\.com(?::\d+)?[:/]+|^(?:git\+)?ssh:\/\/(?:[^@/\s]+@)?github\.com-[\w.-]+(?::\d+)?\/+|^(?:[^@:/\s]+@)?github\.com-[\w.-]+:\/*)([A-Za-z0-9][\w.-]*)\/([A-Za-z0-9][\w.-]*?)(?:\.git)?\/?$/i.exec(String(remote).trim())
   return m ? `${m[1]}/${m[2]}` : ''
 }
 
@@ -682,11 +709,21 @@ export function rowIdAt(rows: CloudRow[], n: number): string {
   return grouped(rows).flatMap(g => g.rows)[n - 1]?.id ?? ''
 }
 
-/** What `cloud-pilot nudge`/`questions`/`answer` say when this cloud-pilot does not know the command. */
-export function pilotLacks(r: Record<string, unknown>): boolean {
-  if (r.ok !== false) return false
-  const msg = String(r.message ?? r.error ?? '')
-  return /unknown|unrecogni[sz]ed|unsupported|usage:|no such command|not a (known )?command|invalid command/i.test(msg) || /^exit \d+$/.test(msg)
+/**
+ * Whether this cloud-pilot does not know the command `verb`: it says so in these words. Nothing else counts: a busy
+ * lock, a crash or a timeout is no old version.
+ */
+export function pilotLacks(r: Record<string, unknown>, verb: string): boolean {
+  return String(r.message ?? '').startsWith(`unknown command "${verb}"`)
+}
+
+/** Whether autoWatch must ask again for this repo's watch: nobody has it (every one orphaned, or the last one parked). */
+export function watchLost(watches: HubRow[], slug: string, account: string): boolean {
+  const mine = watches.filter(r => r.repo.toLowerCase() === slug.toLowerCase() && (r.account ?? '') === account)
+  const live = mine.filter(r => r.active)
+  if (live.length) return live.every(r => r.orphaned === true)
+  // The last one stopped with /cloud unwatch is not parked: it stays stopped.
+  return mine.sort((a, b) => (b.createdMs ?? 0) - (a.createdMs ?? 0))[0]?.state === 'parked'
 }
 
 /** One open question of a tracked PR, from `cloud-pilot questions`; id and hash '' when the output has none. */

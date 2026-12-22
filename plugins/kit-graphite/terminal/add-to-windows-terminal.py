@@ -1,7 +1,8 @@
 # Adds the "Kit Graphite" color scheme and a "Claude Kit" profile to Windows Terminal.
 # Backs the settings file up first; leaves every existing profile and the default as they are.
-# Usage: python add-to-windows-terminal.py [path to terminal-backdrop.png]   (default: the image beside this script)
-import json, os, re, shutil, sys, time
+# Usage: python add-to-windows-terminal.py [path to your own image]   (default: the image beside this script, copied to
+# %LOCALAPPDATA%\kit-graphite, because the folder of an installed plugin goes away after an update)
+import json, os, shutil, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -43,9 +44,15 @@ def strip_comments(text):
             i = n if end < 0 else end + 2
             continue
         else:
+            if c in '}]':  # drop the comma before it; a string ends with its quote, so one is never touched
+                k = len(out) - 1
+                while k >= 0 and out[k].isspace():
+                    k -= 1
+                if k >= 0 and out[k] == ',':
+                    del out[k]
             out.append(c)
         i += 1
-    return re.sub(r',(\s*[}\]])', r'\1', ''.join(out))
+    return ''.join(out)
 
 
 if os.name != 'nt':
@@ -55,9 +62,14 @@ found = [p for p in (os.path.expandvars(c) for c in CANDIDATES) if os.path.isfil
 if not found:
     stop('Windows Terminal settings were not found. Open Windows Terminal once, then run this again; nothing was changed.')
 
-image = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, 'terminal-backdrop.png')
+own_image = len(sys.argv) > 1
+image = os.path.abspath(sys.argv[1]) if own_image else os.path.join(HERE, 'terminal-backdrop.png')
 if not os.path.isfile(image):
     stop(f'The backdrop image was not found: {image}; nothing was changed.')
+if not own_image:
+    kept = os.path.join(os.path.expandvars('%LOCALAPPDATA%'), 'kit-graphite', 'terminal-backdrop.png')
+    os.makedirs(os.path.dirname(kept), exist_ok=True)
+    image = shutil.copyfile(image, kept)
 
 scheme = {
     'name': 'Kit Graphite',
@@ -123,4 +135,4 @@ for settings in found:
         f.write('\n')
 
     print(f'Added the "Claude Kit" profile and the "Kit Graphite" scheme to {settings}')
-    print(f'Backup: {backup}. Your default profile is unchanged.')
+    print(f'Backup: {backup}. Your default profile is unchanged. Comments you wrote in the settings file are only in the backup.')

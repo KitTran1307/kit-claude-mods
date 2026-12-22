@@ -21,8 +21,9 @@ the first release.
 /plugin install kit-notify --marketplace KitTran1307/kit-claude-mods
 ```
 
-That is all: it works from the next session, with nothing to set up. In the desktop app: click + next to the prompt
-box, then Plugins, Add marketplace with `KitTran1307/kit-claude-mods`, then Add plugin.
+That is all: it works from the next session, with nothing to set up. It needs Claude Code 2.1.287 or later. In
+the desktop app: click + next to the prompt box, then Plugins, Add marketplace with `KitTran1307/kit-claude-mods`, then
+Add plugin.
 
 ## The queue
 
@@ -39,13 +40,14 @@ Then it sends itself. Each queued prompt goes out when the turn ends, **only whe
 - the queue is not paused,
 - no permission prompt or question is open,
 - you are not in the middle of typing something (it waits until the box is empty),
-- you did not stop Claude (pressing Escape pauses the queue, so nothing is sent behind your back).
+- the last turn was answered: pressing Escape, an error or a refusal pauses the queue and says so, so nothing is sent
+  behind your back.
 
 | Command | What it does |
 | --- | --- |
 | `/queue add <text>` (or `/queue <text>`) | Adds a prompt (up to 20, 4000 characters each). Idle Claude takes it at once. |
 | `/queue` or `/queue list` | Shows the numbered list. |
-| `/queue remove <n>` | Removes number `n`. |
+| `/queue remove <n>` | Removes number `n` (`#n` works too), one at a time. Anything else after `remove` or `clear` changes nothing and shows the commands; a prompt that starts with one of these words goes in with `/queue add`. |
 | `/queue clear` | Removes all. |
 | `/queue pause` and `/queue resume` | Holds the queue, and lets it go on. |
 | `/queue next` | Sends the first one now (it still waits for Claude to be idle), even when paused. |
@@ -58,10 +60,12 @@ prompt stays private until it is sent. The queue lives in the session: it is gon
 
 - **Done:** only when the turn ran at least `notifyAfterSec` seconds (20 by default), so quick answers stay quiet. Not for a
   turn you stopped or one that failed.
-- **Needs you:** a permission prompt or a question waiting for you. Always, however short the turn.
+- **Needs you:** a permission prompt, a question, a plan to approve or a request from an MCP server waiting for you.
+  Always, however short the turn, and once for each.
 - **Not while you are typing:** if you edited the prompt box in the last 8 seconds (3 for a question waiting for you),
-  nothing rings. Claude Code does not tell a plugin whether its window is in front, so a keystroke is the closest it can
-  know; where an app reports no edits, this never applies and alerts always ring.
+  nothing rings; a question that is still open rings at Claude Code's reminder a few seconds later. A window in front does
+  not mean someone is looking at it, so your last keystroke decides; where an app reports no edits, this never applies and
+  alerts always ring.
 - **Quiet hours:** set `quietHours` (for example `22:00-07:00`) and nothing rings then.
 
 The notification goes through your terminal's or the app's own notification channel. If there is none, a short message
@@ -109,15 +113,16 @@ Set in `/config` or the plugin's settings. Every option has a working default.
   that session has.
 - **Other bands:** the queue and the card stack with the bands of your other plugins and share the prompt's height.
 - **Permission prompts and questions** are never answered by this plugin.
-- **Older Claude Code:** a part the running version cannot draw, play or detect is skipped without an error. Without the
-  plugin's folder path (older versions) Windows and Linux stay silent and the notification still shows.
+- **Older Claude Code:** the plugin needs 2.1.287, the first version with plugins of this kind. From there on, a part the
+  running version cannot draw, play or detect is left out: before 2.1.295 an in-app message stands in for the system
+  notification, and before 2.1.333 a question you refuse counts as open until the turn ends.
 - **Time:** quiet hours and the card's times use this computer's local time.
 
 ## Privacy
 
 The plugin makes no network requests, collects nothing and writes no file of its own. It reads the text of the prompt box
 (to see whether you are typing, and to queue it when you press the button), what Claude Code reports about finished turns,
-permission prompts and questions, and its `language` setting. A line of Claude's answer can appear in a system notification
-and in the card (turn it off with `notifyDetails`); a notification goes through the channel Claude Code uses for the
-session, which in the desktop app or with Remote Control may be that app's own, not just your terminal. The queue and the
-card are held in the session's memory only. See [PRIVACY.md](PRIVACY.md).
+permission prompts and questions, whether the session is working or waiting for you, and its `language` setting. A line of
+Claude's answer can appear in a system notification and in the card (turn it off with `notifyDetails`); a notification
+goes through the channel Claude Code uses for the session, which in the desktop app or with Remote Control may be that
+app's own, not just your terminal. The queue and the card are held in the session's memory only. See [PRIVACY.md](PRIVACY.md).

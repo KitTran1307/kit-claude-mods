@@ -50,9 +50,10 @@ Choose with the `style` option (`card` is the default).
 ended 14:05 (3 min 12 s)
 ```
 
-Both fit the room they are given and never scroll the band. A card gives up its file rows first; in a short window, or on
-a phone, either style becomes the one-line summary (`✔ Changed 3 files (+40/-12) - tests: 12 passed - 3 min 12 s -
-started 14:02`) with a **Files** button that opens the list. With a single row left, the unpushed warning comes first.
+Both fit the room Claude Code reports for them; with the bands of several plugins open, the band itself can still scroll.
+A card gives up its file rows first; in a short window, or on a phone, either style becomes the one-line summary
+(`✔ Changed 3 files (+40/-12) - tests: 12 passed - 3 min 12 s - started 14:02`) with a **Files** button that opens the
+list. With a single row left, the unpushed warning comes first.
 
 ## Push now
 
@@ -91,11 +92,21 @@ All optional; set them with `/config` or at install.
   same with or without Code Mode. The step list is built from the tool calls it knows (read, edit, shell, helper agents,
   web lookups); a tool it does not know, and everything inside a Code Mode script, shows as "Ran N other actions", so under
   Code Mode the timeline is coarser.
+- A turn's commits are the ones made in this working copy while it ran, on any branch, applied patches (`git am`) included.
+  Commits and files that came with a pull, a branch switch or another worktree are not counted as Claude's. A commit that was
+  taken back with a reset is not counted, one whose branch was deleted afterwards still is (that is also how a merged pull request
+  ends), and one that was amended or rebased counts once. A file changed on several branches (a squash merge,
+  a cherry-pick) is listed once, with its numbers on the current branch.
 - Test counts are read from the output of node --test, Jest, Vitest, pytest, cargo test and go test, from a shell or from
-  any other tool's printed result (a script run, an MCP tool). Output it does not recognise just shows no Checks line.
-- The session-wide list of changes is read only when you open the pane or run `/turn changes`, not after every turn.
+  any other tool's printed result (a script run, an MCP tool). When one command runs several suites their counts are added up
+  (a summary the command prints again from a file, as in `npm test | tee out.log; tail out.log`, counts once); with different
+  runners in one command, the one with failures is shown. Output it does not recognise just shows no Checks line.
+- The session-wide list of changes starts with the conversation (`/clear` starts it over, `/branch` goes on with it). It is read each time you open the
+  pane or run `/turn changes`, and after each turn while the pane is open.
 - Changes are measured against the working tree when the turn started: files that were already modified before the
-  turn are left out unless they changed again.
+  turn are left out unless they changed again. A second change is seen when git's line counts move or Claude used its edit
+  tools; a script that rewrites such a file and leaves the counts as they were is not seen (nor is one that changes a file
+  not in git yet).
 - Only the main conversation is summarised; helper agents' turns are not.
 
 ## License

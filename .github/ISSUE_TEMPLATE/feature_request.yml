@@ -20,10 +20,10 @@ body:
     id: how
     attributes:
       label: How it could work (optional)
-      description: Any idea of what it would look like: a band, a command, a setting...
+      description: "Any idea of what it would look like: a band, a command, a setting..."
   - type: dropdown
     id: where
     attributes:
       label: Where you use Claude Code
       multiple: true
-      options: [CLI on Windows, CLI on macOS, CLI on Linux, Desktop app on Windows, Desktop app on macOS, Web or mobile]
+      options: [CLI on Windows, CLI on macOS, CLI on Linux, Desktop app on Windows, Desktop app on macOS, Desktop app on Linux, VS Code, Web or mobile]

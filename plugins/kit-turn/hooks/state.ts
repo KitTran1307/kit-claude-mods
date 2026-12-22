@@ -1,7 +1,6 @@
 // The plugin's state: its atoms and the per-load context shared by the hooks and the drawing.
 
-import type { SessionChanges, Summary } from '../types'
-import type { Snapshot } from './collect'
+import type { SessionChanges, Snapshot, Summary } from '../types'
 import type { Style } from './data'
 import type { Lang, Strings } from './i18n'
 
@@ -49,9 +48,14 @@ export type Ctx = {
   turns: number
   /** The summary being built for the turn that just ended (finish runs without holding the turn's end up). */
   pending: Promise<void> | null
-  /** Marks a session-changes read in progress, so a burst of pane draws reads it once. */
+  /** Turns whose summary was begun, and the newest of them that is shown: an older one that comes later is dropped. */
+  finishing: number
+  shown: number
+  /** Marks a session-changes read in progress. */
   sessionBusy: boolean
-  /** The end time of the turn the session list was last read for (0: before any turn); null: never read. */
-  sessionFor: number | null
+  /** Times the pane was opened, or a branch emptied it. */
+  opened: number
+  /** What the session list was last read for (the turn, as in shown, and the opening of the pane); null: not read since the plugin loaded. */
+  sessionFor: string | null
   actions: Actions
 }

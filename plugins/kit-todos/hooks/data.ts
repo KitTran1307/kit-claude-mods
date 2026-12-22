@@ -50,6 +50,12 @@ export function resolveTodosPath(setting: unknown, home: string): string {
   return base ? `${base}/${path.replace(/^(\.\/)+/, '')}` : ''
 }
 
+/** Claude Code's `autoMemoryDirectory` setting as a path: absolute or `~/`, as Claude Code takes it; else empty. */
+export function resolveMemoryDir(setting: unknown, home: string): string {
+  if (typeof setting !== 'string' || !/^(~[\\/]|[\\/]|[a-zA-Z]:[\\/])/.test(setting.trim())) return ''
+  return resolveTodosPath(setting, home).replace(/\/+$/, '')
+}
+
 // --- dates -----------------------------------------------------------------------------------------------------
 
 /** The local calendar date (machine time) as YYYY-MM-DD. */
@@ -339,10 +345,18 @@ export function taskPrompt(todo: Todo, file: string): string {
 export const DONE_MARK = 'kit-todos done'
 const idToken = (id: string): string => (isSafeId(id) ? id : JSON.stringify(id))
 
+/** The text without the emphasis or backticks around all of it, however deep. */
+function unwrap(text: string): string {
+  let out = text.trim()
+  for (let m; (m = /^(\*{1,3}|_{1,3}|`)(.+)\1$/.exec(out)); ) out = (m[2] ?? '').trim()
+  return out
+}
+
 /**
- * The id a reply marks done: only its last non-empty line, outside a code block, when that line is just
- * `kit-todos done <id>` (the id bare, or quoted as JSON; backticks allowed). A line quoted from a file or tool output
- * earlier in the reply never counts. Returned as a list (empty or one id).
+ * The ids a reply may mark done, best first: only its last non-empty line, outside a code block, when that line is just
+ * `kit-todos done <id>` (the id bare, or quoted as JSON; a list dash, emphasis, backticks or a full stop around it are
+ * allowed). A line quoted from a file or tool output earlier in the reply never counts. An id may itself end in a full
+ * stop, so the line gives several readings and the caller takes the first that names a task it handed off.
  */
 export function doneMarks(text: string): string[] {
   const lines = String(text ?? '').split(/\r?\n/)
@@ -358,16 +372,25 @@ export function doneMarks(text: string): string[] {
     if (line.trim()) { last = line; lastFenced = fence !== '' }
   }
   if (lastFenced || last.length > 200) return []
-  let token = last.trim()
-  if (token.startsWith('`') && token.endsWith('`') && token.length > 1) token = token.slice(1, -1).trim()
-  if (!token.startsWith(`${DONE_MARK} `)) return []
-  token = token.slice(DONE_MARK.length + 1).trim()
-  if (!token.startsWith('"')) return token && !/\s/.test(token) ? [token] : [] // a bare id is one word
+  const noStop = (s: string) => s.replace(/\.$/, '')
+  const line = last.trim().replace(/^[-*]\s+/, '')
+  const ids = [line, noStop(line)].flatMap((l) => {
+    const mark = unwrap(l)
+    if (!mark.startsWith(`${DONE_MARK} `)) return []
+    const token = mark.slice(DONE_MARK.length + 1).trim()
+    return [token, noStop(token), unwrap(token), unwrap(noStop(token)), noStop(unwrap(token))].map(idOf)
+  })
+  return [...new Set(ids.filter(id => id !== ''))]
+}
+
+/** An id as the done line writes it, one bare word or a JSON string; empty when it is neither. */
+function idOf(token: string): string {
+  if (!token.startsWith('"')) return /\s/.test(token) ? '' : token
   try {
     const id: unknown = JSON.parse(token)
-    return typeof id === 'string' && id ? [id] : []
+    return typeof id === 'string' ? id : ''
   } catch {
-    return [] // not a quoted id
+    return ''
   }
 }
 
@@ -433,12 +456,15 @@ const legendWidth = (t: Strings) => STATUSES.map(s => `● ${t.status[s.id]}`).j
 // Wide characters count two cells, so a card of CJK text or emoji is not planned shorter than it draws.
 const linesFor = (text: string, width: number) => Math.max(1, Math.ceil(textCells(text) / Math.max(1, Math.floor(width * 0.85))))
 
+/** Rows the legend takes in a band `cols` wide (inside its border and padding); it wraps when narrow. */
+const legendRowsFor = (cols: number, t: Strings) => linesFor('x'.repeat(legendWidth(t)), cols - 4)
+
 /** Rows a band plan takes (what is left goes to the bands of other plugins beneath it). */
-export function planRows(plan: BandPlan, todos: Todo[], t: Strings = EN): number {
+export function planRows(plan: BandPlan, cols: number, todos: Todo[], t: Strings = EN): number {
   if (plan.mode === 'line') return 1
   if (plan.mode === 'list') return 4 + plan.shown + (todos.length > plan.shown ? 1 : 0) + (plan.showMemory ? 1 : 0)
   const tallest = Math.max(...todos.slice(0, plan.perRow).map(x => cardRows(x, plan.cardWidth, t)))
-  return 2 + 1 + tallest + (todos.length > plan.perRow ? 1 : 0) + 1 + (plan.showLegend ? 1 : 0) + (plan.showMemory ? 1 : 0)
+  return 2 + 1 + tallest + (todos.length > plan.perRow ? 1 : 0) + 1 + (plan.showLegend ? legendRowsFor(cols, t) : 0) + (plan.showMemory ? 1 : 0)
 }
 
 /** Rows one card takes at a given outer width. */
@@ -459,8 +485,7 @@ export function planBand(rows: number, cols: number, todos: Todo[], t: Strings =
     const tallest = Math.max(...todos.slice(0, perRow).map(x => cardRows(x, cardWidth, t)))
     const more = todos.length > perRow ? 1 : 0
     const base = 2 + 1 + tallest + more + 1 // border, header, cards, "N more", actions
-    const legendRows = linesFor('x'.repeat(legendWidth(t)), inner)
-    if (base + legendRows + 1 <= rows) return { mode: 'cards', perRow, cardWidth, showLegend: true, showMemory: true }
+    if (base + legendRowsFor(cols, t) + 1 <= rows) return { mode: 'cards', perRow, cardWidth, showLegend: true, showMemory: true }
     if (base <= rows) return { mode: 'cards', perRow, cardWidth, showLegend: false, showMemory: false }
   }
   const room = rows - 4 // border, header, actions

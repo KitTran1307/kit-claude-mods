@@ -5,7 +5,7 @@
     "url": "https://github.com/KitTran1307"
   },
   "metadata": {
-    "description": "Small Claude Code mods: a cloud-session band, a to-do band with your project's memories, and a graphite theme."
+    "description": "Small Claude Code mods: bands for cloud sessions, to-dos and subagents, turn summaries, plan-limit tips, notifications, a safety net, a sidebar status dot and a graphite theme."
   },
   "plugins": [
     {
@@ -13,8 +13,8 @@
       "source": {
         "source": "github",
         "repo": "KitTran1307/kit-cloud-pilot",
-        "ref": "v1.18.0",
-        "sha": "a6f4cf86951d20331773000d63479afd48e803f0"
+        "ref": "v1.19.0",
+        "sha": "fc681f78792df4ce307ae6c2565d61fbe4ace8b7"
       },
       "description": "Let Claude Code (CLI) run work in cloud sessions by itself: start them, track them on GitHub, wait for what they need and answer their questions with a signed reply.",
       "category": "productivity"
@@ -70,7 +70,7 @@
     {
       "name": "kit-safety",
       "source": "./plugins/kit-safety",
-      "description": "A small guard that denies commands that lose work (git stash, reset --hard, add -A, force push...), reading secret files, edits to protected checks/ files, and deleting your Claude account folders.",
+      "description": "A small guard that denies commands that lose work (git stash, reset --hard, add -A, force push...), reading secret files, dropping data, and deleting your home folder or Claude's own.",
       "category": "security"
     }
   ]

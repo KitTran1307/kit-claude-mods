@@ -46,6 +46,20 @@ export type Unpushed = {
   commits: Commit[]
 }
 
+/** Where a working copy stood at a moment. Every field but `at` is empty when it was in no repository. */
+export type Snapshot = {
+  /** Epoch ms. */
+  at: number
+  vcs: string | null
+  root: string | null
+  rev: string | null
+  branch: string | null
+  /** Lines added and removed in each file with uncommitted changes. */
+  files: { [path: string]: { a: number; r: number } }
+  /** False when the changes could not be listed (they are then not subtracted later). */
+  filesKnown: boolean
+}
+
 export type Summary = {
   startedAt: number
   endedAt: number
@@ -63,13 +77,17 @@ export type Summary = {
   tests: TestRun | null
   testRuns: number
   steps: Step[]
+  /** Steps left out after the first one in a very long turn. */
+  stepsDropped?: number
   unpushed: Unpushed | null
 }
 
 /** What the session changed since it started. */
 export type SessionChanges = {
   at: number
+  /** Null: not in a repository, or its changes could not be read (isUnread). */
   files: FileChange[] | null
+  isUnread?: true
   commitsMade: number
   unpushed: Unpushed | null
 }
@@ -86,6 +104,8 @@ declare module 'claude-code' {
       /** The one-line summary's file list is open. */
       expanded: boolean
       session: Shaped<SessionChanges | null>
+      /** The working copy at the session's start; kept here because a reload of the plugin runs session.start again. */
+      sessionBase: Shaped<Snapshot | null>
     }
   }
 }

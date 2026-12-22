@@ -1,8 +1,8 @@
 // The values Quota Coach keeps and draws from. Everything is plain JSON.
-export type Tier = 'haiku' | 'sonnet' | 'opus' | 'other'
+export type Tier = 'haiku' | 'sonnet' | 'opus' | 'fable' | 'mythos' | 'other'
 
-/** The prompt cache of the last reply: when it was written and how long it lives. */
-export type CacheStamp = { at: number; ttlMs: number }
+/** The prompt cache: when the last request touched it, how long it lives, and how many tokens a cold one costs again (where the engine says). */
+export type CacheStamp = { at: number; ttlMs: number; recache?: number }
 
 /** What the 5-hour window has moved while the weighted tokens were spent: running totals since the window started. */
 export type Calibration = { pct: number; weighted: number; turns: number }
@@ -20,8 +20,10 @@ export type TurnStat = {
   tokens: number
   /** Model of the last step. */
   model: string
-  /** Points of the 5-hour window the turn moved, as measured; 0 when none moved or it is unknown. */
-  pct: number
+  /** Points of the 5-hour window the whole turn moved; null when unknown, or when only a part of the turn or its rise could be measured. */
+  pct: number | null
+  /** Points the window moved in all between the figure known before the turn and its end, whoever used them: the turn used no more. Absent when unknown. */
+  rise?: number
   /** When the turn ended (ms). */
   at: number
 }
@@ -37,28 +39,31 @@ export type Day = {
 }
 
 export type ReportRow = { id: string; title: string; tier: Tier | null; pct: number | null; tokens: number }
+/** `pct` null where only tokens are known. */
+export type ReportHour = { hour: number; pct: number | null; tokens: number }
 export type Report = {
   /** Points of the 5-hour window used today, as measured by this plugin; null when it measured none. */
   totalPct: number | null
   totalTokens: number
   sessions: ReportRow[]
   models: Array<{ tier: Tier; label: string; pct: number | null; tokens: number }>
-  /** Hours with something to show, in order; `pct` null where only tokens are known. */
-  hours: Array<{ hour: number; pct: number | null; tokens: number }>
+  /** Hours with something to show, in order. */
+  hours: ReportHour[]
   windows: number
   /** Whether percentages are known at all. */
   hasPct: boolean
-  busiestHour: number | null
+  /** The busiest hour and the top family go by points when every session and every row of their list has a measured share, else by tokens (`pct` null). */
+  busiest: ReportHour | null
   topTier: Tier | null
-  /** Share of the day's measure the top family used, 0-100. */
+  /** Share of the day's points or tokens the top family used, 0-100. */
   topShare: number
 }
 
 export type Facts = {
-  /** Context tokens, window and percent as the last response reported them; null before the first response. */
+  /** Context tokens as the last response reported them; null before the first response. */
   ctxTokens: number | null
+  /** The window the context is measured against: the size auto-compact runs at where the engine says, else the model's. */
   window: number | null
-  ctxPct: number | null
   /** The model id of the session. */
   model: string
   /** The 5-hour window: percent used and when it resets (ISO); null where the plan has none. */

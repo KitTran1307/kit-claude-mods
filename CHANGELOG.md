@@ -1,5 +1,82 @@
 # Changelog
 
+## kit-cloud 2.18.0, kit-cloud-pilot 1.19.0, quota-coach 1.1.0, kit-safety 2.1.0, kit-status 1.1.0, kit-turn 1.1.0, kit-notify 1.1.0, kit-todos 1.8.0, kit-agents 1.0.2, kit-graphite 1.3.3
+
+**kit-cloud 2.18.0**
+
+- **Cloud news is no longer lost.** A busy lock, a crash or a slow answer is tried again, and changes show at once while
+  Claude works. After `/clear` or `/resume` nothing from the old session is announced.
+- **It repairs itself.** While a session is open, a stopped cloud-pilot hub is started again and a repo watch that was set
+  aside is asked for again, never after `/cloud unwatch`. A plain `claude -p` run never starts a watch.
+- `/cloud` follows the session into another repo, ssh aliases of GitHub are recognised, and titles with wide characters
+  keep the columns in line.
+- `/cloud doctor` names a missing cloud-pilot and has time to finish.
+- Installs kit-cloud-pilot 1.19.0: it keeps working when GitHub logins expire and through sleep or lost network. Details in
+  its own changelog.
+
+**quota-coach 1.1.0**
+
+- **Use from elsewhere is no longer blamed on your next turn.** After a pause the "Why did the last turn cost this?" card shows
+  an estimate of the turn once your rate is learnt, never more than your 5-hour figure rose.
+- **Several sessions at once:** every point of the 5-hour window is counted once, and none is lost between them.
+- **The compact tip measures against the size at which Claude Code compacts by itself.** The lighter-model tip waits while a
+  switch would throw away a warm cache.
+- **The daily report includes subagents**, counts a reply shared by branched sessions once, and shows tokens instead of "<1%"
+  where no share was measured. The busiest hour and the top model are compared by tokens when some have no measured share.
+- Prices follow the current models. `/quota why` prints text under `claude -p`.
+
+**kit-safety 2.1.0**
+
+- **Runs inside Claude Code:** no Node needed and no extra process per call. Needs Claude Code 2.1.287 or later.
+- **Looks through more:** PowerShell and Monitor commands (also behind `$r = ...`, `iex` and `Invoke-Expression`), `cmd /c` in
+  every spelling, `pnpm prisma` and `yarn prisma`, and a database client run with `docker exec`.
+- **Protects your home folder and Claude's own folder** from recursive deletes.
+- **Far fewer wrong refusals:** Python and Node heredocs, `--exclude .env`, `zip -x .env`, `cp .env.example .env`, `source .env`,
+  `find ~ -name .DS_Store -delete`.
+- **Changed:** `checks/` folders are no longer protected by default. Add `"protectedDirs": ["checks"]` to `kit-safety.json` to
+  keep that.
+
+**kit-status 1.1.0**
+
+- **The hourglass follows every kind of background work** (commands, monitors, workflows, agents), stays while a monitor
+  keeps reporting, and clears when the work ends.
+- **Orange also shows** for an open permission prompt (Claude Code 2.1.333 or later) and for a turn that stopped on an error.
+- A question is read from the last line of the reply, in more languages; links and code blocks no longer count.
+
+**kit-turn 1.1.0**
+
+- **The card counts only the commits and files the turn made.** Pulls, branch switches and other worktrees are left out;
+  commits on another branch, `git am` patches and the first commit of a new repository are included; amended or rebased
+  commits count once, and the same change on two branches shows its lines once.
+- **Test counts of several suites in one command add up**, a failing runner is the one shown, and a summary printed again
+  from a log file counts once.
+- **The pane's session list** fills, is read fresh each time you open it, survives a plugin reload, starts over after
+  `/clear` and goes on after `/branch`.
+- Changed files are listed on older Claude Code too (from 2.1.330), and the Done line keeps names like `get_user_name`.
+
+**kit-notify 1.1.0** (needs Claude Code 2.1.287 or later)
+
+- **One ring for each question or permission prompt**, not again at every reminder, and the notification says what Claude
+  asks. A plan to approve and a request from an MCP server ring too.
+- **The queue no longer waits for a question that is already over**, "Queue what I typed" sends the prompt reliably, and a
+  paused queue says why it paused.
+- **`/queue remove` and `/queue clear` are always about the queue.** `/queue remove #1` works too; anything they do not
+  understand changes nothing and shows the commands. `/queue add` takes any text.
+
+**kit-todos 1.8.0** (needs Claude Code 2.1.287 or later)
+
+- **Tasks stay with the project you started in**, even when Claude moves to another folder.
+- **Draft and Do it now keep what you have typed**, and the band comes back after `/clear`.
+- **Hide today lasts until tomorrow in every session of the project**; `/todo` in any of them brings the band back.
+- The latest memory is the repository's own, also in worktrees and subfolders, and follows edits to a memory.
+- A session killed while saving no longer blocks the next change, and less is read while idle.
+
+**kit-agents 1.0.2, kit-graphite 1.3.3**
+
+- kit-agents: every Claude model family shows by its name.
+- kit-graphite: the Windows Terminal script no longer damages text in your settings and keeps the backdrop outside the
+  plugin folder, so an update does not remove it. `/graphite doctor` prints the full command to run.
+
 ## kit-cloud 2.17.0, kit-cloud-pilot 1.18.0
 
 - **kit-cloud no longer loses cloud news when a session closes at the wrong moment.** With kit-cloud-pilot 1.18.0 the

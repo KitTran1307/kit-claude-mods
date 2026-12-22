@@ -21,11 +21,14 @@ first):
 ```
 
 - **Context above 70%** (the `contextTipPercent` option): suggests `/compact` with an estimate of how much cheaper later
-  turns get. **Compact** runs it for you.
+  turns get. The share is of the size at which Claude Code compacts by itself, which can be smaller than the model's
+  window; `/context` shows the same figure. **Compact** runs it for you.
 - **Three or more subagents at once**: each one reads its own copy of the context.
 - **Cold prompt cache before a big context**: Claude keeps your conversation in a short-lived cache (5 minutes, or an
-  hour); after it has run out, the next message re-reads everything at full price.
-- **A strong model on light work**: three light turns in a row on Opus (short answers, few steps, no subagents).
+  hour); after it has run out, the next message (or a `/compact`) re-reads everything once at full price.
+- **A strong model on light work**: three light turns in a row on Opus or Fable (short answers, few steps, no
+  subagents). Each model has its own cache, so a switch re-reads the conversation once: the tip waits until the
+  conversation is small (under about 20k tokens) or the cache has gone cold anyway.
   **Fill /model sonnet** types the command into the prompt for you to send; it never overwrites what you have typed and
   never sends it.
 
@@ -34,7 +37,8 @@ come back). **Why?** opens the card below.
 
 **A "why did the last turn cost this?" card** (`/quota why`, or the tip's **Why?** button): the context size, the model
 and how much more it uses than Sonnet, running subagents, whether the cache is warm or cold, the share of your 5-hour
-limit the last turn used (once Quota Coach has learnt your rate), and one or two buttons (`/compact · saves up to ~80%`,
+limit the last turn used (measured, or estimated from your learnt rate when the whole turn could not be measured), and one
+or two buttons (`/compact · saves up to ~80%`,
 `Fill /model sonnet`).
 
 ```
@@ -42,7 +46,7 @@ limit the last turn used (once Quota Coach has learnt your rate), and one or two
  ● Context   156k / 200k tokens (78%)
      Every step re-sends the whole conversation (156k tokens).
  ● Model     Opus 5.5
-     About 1.7x Sonnet for the same amount of work.
+     About 2x Sonnet for the same amount of work.
  ● Subagents 3 running now
  ● Cache     cold (idle 7 min)
      The cache has expired: re-reading is not discounted.
@@ -59,11 +63,17 @@ with the bar before and after, and what it was worked out from:
 
 It is hidden until it has learnt your rate in this session: once at least three turns have run and your 5-hour
 percentage has moved by at least three points in total, it divides the points your limit moved by the work those turns
-did (cache reads count little, cache writes and output count more, a model counts by its price relative to Sonnet). A
-turn that started when the percentage was not known yet teaches nothing. The range is wider the less it has measured.
+did (cache reads count little, cache writes and output count more, a model counts by its price relative to Sonnet). The
+range is wider the less it has measured.
 Terminals have no row under the prompt, so the estimate is drawn in the band directly above it, only while you have
 typed something and nothing is running. It starts over when a new 5-hour window begins, and it is hidden once the
 window it was learnt in has ended.
+
+Your 5-hour percentage belongs to your account and arrives with each response. After a pause of five minutes or more, or at
+the start of a session, a turn is therefore measured from its first response on, so what other sessions, devices or
+claude.ai used in the meantime is not blamed on it (a turn of a single step then has no measured share). The report counts
+only that measured part; the card shows an estimate of the whole turn instead, once your rate is learnt. What others use
+*while* a turn runs cannot be told apart from the turn itself.
 
 **A daily report** (`/quota report`): today's sessions, models and hours, with small bars. It opens in a side pane (docked
 beside the conversation on a wide terminal, above the prompt on a narrow one); where no pane can be seated the command
@@ -71,7 +81,7 @@ prints it as text instead.
 
 ```
  Today's report
- 2026-11-25 · 5H used 51% · 3 windows
+ 2026-11-25 · 51% of a 5-hour window in total, across 3 windows
  5 sessions · 1.8M tokens
 
  SESSIONS
@@ -91,15 +101,18 @@ prints it as text instead.
 ```
 
 *(The blocks above are text renderings of what the band, card and pane draw, with sample data.)* The percentages are the share of your 5-hour window that moved while Quota Coach was
-running, attributed to the session, model and hour in which it moved (with several sessions open at once, a rise is
-credited once, to the first turn that ends above it). The session list and token counts are read from your local
-transcripts (every project's, today's newest 40), so sessions that ran without Quota Coach still appear, with tokens only.
+running, attributed to the session, model and hour in which it moved (with several sessions open at once, each point is counted
+once, for the first turn to end of those running when it moved). A day can span several windows, so their sum can pass 100%. The
+session list and token counts are read from your local transcripts (every project's, today's newest 40, with the subagents
+of those sessions), so sessions that ran without Quota Coach, or whose share could not be measured, still appear, with tokens only; so do the models
+and hours that have no measured share. On a day with such sessions the busiest hour and the top model go by tokens. A reply that a branched or
+forked session shares with the one it came from counts once.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `/quota why` | Opens the "why did the last turn cost this?" card above the prompt. |
+| `/quota why` | Opens the "why did the last turn cost this?" card above the prompt, or prints it as text where nothing is drawn (`claude -p`). |
 | `/quota report` | Opens today's report in a side pane, or prints it as text where no pane can be seated. |
 | `/quota` | Says what the two commands are. |
 
@@ -133,5 +146,5 @@ not load it. Works on Windows, macOS and Linux. Needs nothing else: no Node, no 
 ## Privacy
 
 Everything stays on your computer. Quota Coach reads your session's usage figures, and the local transcripts of today's
-sessions (model, time and token counts of each reply, and each session's title) for the report; it keeps small
-per-day totals in Claude Code's own plugin store. It sends nothing anywhere. Details in [PRIVACY.md](PRIVACY.md).
+sessions and their subagents (model, time and token counts of each reply, and each session's title) for the report; it keeps
+small per-day totals in Claude Code's own plugin store for 14 days. It sends nothing anywhere. Details in [PRIVACY.md](PRIVACY.md).

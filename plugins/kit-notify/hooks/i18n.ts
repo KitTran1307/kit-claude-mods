@@ -7,6 +7,7 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many)
 const en = {
   commandDescription: 'Queue prompts while Claude works: /queue add <text> | list | remove <n> | clear | pause | resume | next',
   commandHint: '[add <text> | list | remove <n> | clear | pause | resume | next]',
+  nothingChanged: (text: string) => `The queue was not changed. To queue that text as a prompt: /queue add ${text}`,
   usage: 'Usage: /queue add <text> (or just /queue <text>) | /queue list | /queue remove <number> | /queue clear | /queue pause | /queue resume | /queue next (send the first now).',
   failed: 'Something went wrong with that, so nothing was changed.',
   nothingToAdd: 'Nothing to queue: type the prompt after /queue add.',
@@ -14,7 +15,7 @@ const en = {
   boxNotCleared: 'Queued, but the prompt box could not be emptied: clear it yourself so the same text is not sent twice.',
   full: (max: number) => `The queue is full (${max} prompts). Remove one or wait for Claude to work through them.`,
   queued: (n: number, text: string, isPaused: boolean) =>
-    `Queued as number ${n}: ${text}${isPaused ? ' The queue is paused: /queue resume sends it.' : n === 1 ? ' It is sent when Claude is free.' : ''}`,
+    `Queued as number ${n}: "${text}".${isPaused ? ' The queue is paused: /queue resume sends it.' : n === 1 ? ' It is sent when Claude is free.' : ''}`,
   listEmpty: 'The queue is empty. Add one with /queue add <text>.',
   listHead: (n: number, isPaused: boolean) => `${n} queued ${plural(n, 'prompt', 'prompts')}${isPaused ? ' (paused)' : ', sent one at a time when Claude is free'}:`,
   removed: (n: number, text: string) => `Removed number ${n}: ${text}`,
@@ -25,6 +26,8 @@ const en = {
   sentNow: (text: string) => `Sending now: ${text}`,
   nothingToSend: 'The queue is empty, so there is nothing to send.',
   stoppedPause: 'You stopped Claude, so the queue is paused. /queue resume sends the rest.',
+  errorPause: 'Claude hit an error, so the queue is paused. /queue resume sends the rest.',
+  refusalPause: 'Claude declined that request, so the queue is paused. /queue resume sends the rest.',
   notSent: 'The next queued prompt could not be sent, so the queue is paused. /queue resume tries again.',
   typeFirst: 'Type the prompt in the box first, then queue it.',
   queueTitle: (n: number, isPaused: boolean) =>
@@ -47,6 +50,7 @@ const en = {
   doneBody: 'The work is ready for you to look at.',
   needsBody: 'Claude is waiting for your answer.',
   needsTool: (tool: string) => `Claude is asking permission to use ${tool}.`,
+  needsPlan: 'Claude has a plan ready for you to approve.',
   // welcome back
   cardTitle: 'Welcome back',
   cardAway: (min: number, from: string, to: string) => `away ${duration(min)} (${from} → ${to})`,
@@ -76,6 +80,7 @@ const viPlural = (_n: number, word: string) => word
 const vi: Strings = {
   commandDescription: 'Xếp hàng các lời nhắc khi Claude đang làm: /queue add <nội dung> | list | remove <số> | clear | pause | resume | next',
   commandHint: '[add <nội dung> | list | remove <số> | clear | pause | resume | next]',
+  nothingChanged: (text: string) => `Hàng chờ không đổi. Muốn xếp câu đó thành lời nhắc: /queue add ${text}`,
   usage: 'Cách dùng: /queue add <nội dung> (hoặc chỉ /queue <nội dung>) | /queue list | /queue remove <số> | /queue clear | /queue pause | /queue resume | /queue next (gửi cái đầu ngay).',
   failed: 'Có lỗi nên chưa đổi gì.',
   nothingToAdd: 'Chưa có gì để xếp hàng: gõ lời nhắc sau /queue add.',
@@ -83,7 +88,7 @@ const vi: Strings = {
   boxNotCleared: 'Đã xếp hàng, nhưng chưa xoá được ô nhập: hãy tự xoá để cùng một nội dung không bị gửi hai lần.',
   full: (max: number) => `Hàng chờ đã đầy (${max} việc). Hãy xoá bớt hoặc đợi Claude làm xong.`,
   queued: (n: number, text: string, isPaused: boolean) =>
-    `Đã xếp hàng, số ${n}: ${text}${isPaused ? ' Hàng chờ đang tạm dừng: /queue resume để gửi tiếp.' : n === 1 ? ' Sẽ gửi khi Claude rảnh.' : ''}`,
+    `Đã xếp hàng, số ${n}: "${text}".${isPaused ? ' Hàng chờ đang tạm dừng: /queue resume để gửi tiếp.' : n === 1 ? ' Sẽ gửi khi Claude rảnh.' : ''}`,
   listEmpty: 'Hàng chờ đang trống. Thêm bằng /queue add <nội dung>.',
   listHead: (n: number, isPaused: boolean) => `${n} việc đang chờ${isPaused ? ' (tạm dừng)' : ', gửi lần lượt khi Claude rảnh'}:`,
   removed: (n: number, text: string) => `Đã xoá số ${n}: ${text}`,
@@ -94,6 +99,8 @@ const vi: Strings = {
   sentNow: (text: string) => `Đang gửi ngay: ${text}`,
   nothingToSend: 'Hàng chờ đang trống nên không có gì để gửi.',
   stoppedPause: 'Bạn đã dừng Claude nên hàng chờ tạm dừng. /queue resume để gửi phần còn lại.',
+  errorPause: 'Claude gặp lỗi nên hàng chờ tạm dừng. /queue resume để gửi phần còn lại.',
+  refusalPause: 'Claude từ chối yêu cầu đó nên hàng chờ tạm dừng. /queue resume để gửi phần còn lại.',
   notSent: 'Không gửi được việc kế tiếp nên hàng chờ tạm dừng. /queue resume để thử lại.',
   typeFirst: 'Hãy gõ lời nhắc vào ô nhập trước rồi mới xếp hàng.',
   queueTitle: (n: number, isPaused: boolean) =>
@@ -115,6 +122,7 @@ const vi: Strings = {
   doneBody: 'Việc đã xong, bạn có thể xem kết quả.',
   needsBody: 'Claude đang chờ câu trả lời của bạn.',
   needsTool: (tool: string) => `Claude xin phép dùng ${tool}.`,
+  needsPlan: 'Claude đã có kế hoạch, chờ bạn duyệt.',
   cardTitle: 'Chào mừng bạn quay lại',
   cardAway: (min: number, from: string, to: string) => `vắng ${durationVi(min)} (${from} → ${to})`,
   cardSummary: (min: number, done: number, questions: number) => {

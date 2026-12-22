@@ -17,7 +17,7 @@ in the CLI and in the Claude desktop app, on Windows, macOS and Linux, in Englis
 | [**kit-graphite**](plugins/kit-graphite) | A **graphite theme** for the desktop and mobile apps: charcoal grays, a dot field frozen mid-wave and a small pixel comet; a matching Windows Terminal look. | Claude Code 2.1.326+ |
 | [**Quota Coach**](plugins/quota-coach) (`quota-coach`) | **What is using your plan's limits, and what to do about it**: a one-line tip above the prompt (compact a full context, cold cache, many subagents, a strong model on light work), a *why did that cost so much* card, a pre-send estimate (`This turn ~3% of 5H`) and a daily report by session, model and hour. `/quota why`, `/quota report`. | nothing |
 | [**Notify**](plugins/kit-notify) (`kit-notify`) | A **sound and a system notification** when Claude finishes or needs you, a **queue** for the prompts you type while it works (numbered, a **×** on each, sent one at a time), and a **welcome-back card** ("while you were away 25 min: 2 tasks done, 1 question waiting"). `/queue` for the list. | nothing (a recent Claude Code for every part) |
-| [**Safety Net**](plugins/kit-safety) (`kit-safety`) | A **small guard that denies the commands that lose work**: `git stash`, `reset --hard`, `clean`, `commit -a`, `add -A`, `--amend`, force push, reading `.env` and key files, editing protected `checks/` files, deleting your Claude account folders, and any folder you list as protected. One hook, no snapshots. | nothing (Node 18+) |
+| [**Safety Net**](plugins/kit-safety) (`kit-safety`) | A **small guard that denies the commands that lose work**: `git stash`, `reset --hard`, `clean`, `commit -a`, `add -A`, `--amend`, force push, reading `.env` and key files, deleting your home folder or Claude's own (`~/.claude`), dropping data, and any folder you list as protected. No snapshots, nothing to set up. | Claude Code 2.1.287+ |
 | [**Status Dot**](plugins/kit-status) (`kit-status`) | A **colored dot** on each session's name in the desktop app's sidebar: working, waiting for a background command, waiting for you, or done. | the desktop app (does nothing elsewhere) |
 
 Each one is independent: install only what you want. When several are installed their bands stack above the prompt
@@ -37,7 +37,7 @@ verifies only those, following [INSTALL.md](INSTALL.md). To skip the question, n
 
 ### By hand
 
-In a Claude Code **terminal** session, Claude Code 2.1.275 or later (answer `y` to add the marketplace, then pick
+In a Claude Code **terminal** session, Claude Code 2.1.287 or later (answer `y` to add the marketplace, then pick
 the scope, user is the usual one):
 
 ```
@@ -46,6 +46,10 @@ the scope, user is the usual one):
 /plugin install kit-graphite --marketplace KitTran1307/kit-claude-mods
 /plugin install kit-turn --marketplace KitTran1307/kit-claude-mods
 /plugin install kit-agents --marketplace KitTran1307/kit-claude-mods
+/plugin install quota-coach --marketplace KitTran1307/kit-claude-mods
+/plugin install kit-notify --marketplace KitTran1307/kit-claude-mods
+/plugin install kit-safety --marketplace KitTran1307/kit-claude-mods
+/plugin install kit-status --marketplace KitTran1307/kit-claude-mods
 ```
 
 From a shell instead, Claude Code 2.1.292 or later (`claude --version`; `claude update` updates it):
@@ -83,15 +87,15 @@ Every plugin has options (which surfaces to draw on, where the to-do file lives,
 
 | Plugin | Network |
 | --- | --- |
-| kit-todos | None. Reads and writes your to-do file, reads your memory index. |
-| quota-coach | None. Reads this session's usage figures and today's local transcripts; keeps per-day totals on this computer for 14 days. |
+| kit-todos | None. Reads and writes your to-do file, reads your memory index; remembers the day you pressed Hide today. |
+| quota-coach | None. Reads this session's usage figures and today's local transcripts, subagents' included; keeps per-day totals on this computer for 14 days. |
 | kit-graphite | None. Draws the theme; remembers only your on/off choice. |
 | kit-status | None. Reads the session's events and last reply in memory and puts a dot at the start of the session's name. Nothing stored. |
 | kit-turn | None. Reads this session's tool calls and runs read-only git in your folder. |
 | kit-agents | None. Reads this session's live subagent list. |
 | kit-notify | None. Reads the prompt box and Claude Code's own events on this computer; writes nothing; plays its sound with the system's own player. |
 | kit-cloud | **Uses the GitHub API** through kit-cloud-pilot and your own `gh` login, and nothing else. By default (`autoWatch`), it watches each GitHub repository you open Claude Code in for new `claude/*` branches. Set `autoWatch` to `false` in `/config` to follow only the sessions you track yourself. |
-| kit-safety | None. Reads each tool call (command text or file path) in memory to allow or deny it, and its two small config files; writes nothing. |
+| kit-safety | None. Reads each tool call (command text or file path) in memory to allow or deny it, and your `kit-safety.json` if you made one; writes nothing. |
 
 No plugin sends data to any other service, and none collects telemetry. Details in [SECURITY.md](SECURITY.md).
 
@@ -106,11 +110,12 @@ open an issue instead. For security problems, follow [SECURITY.md](SECURITY.md) 
 
 ## Development
 
-Each plugin is a Claude Code hooks module (`hooks/register.tsx`). `npm run check` type-checks them and runs `claude plugin validate`.
+Each plugin is a Claude Code hooks module (`hooks/register.tsx`). `npm run check` type-checks them, runs `claude plugin validate` and the tests.
 
 ```
 claude --plugin-dir plugins/kit-todos         # run a plugin from this folder in one session
 claude plugin validate plugins/kit-todos      # what the engine sees and would refuse
+claude plugin test plugins/kit-safety         # a plugin's own tests, where it has them
 ```
 
 Claude Code writes the engine's type definitions into `plugins/<name>/.claude-plugin/types/` the first time it loads a

@@ -36,7 +36,7 @@ body:
     attributes:
       label: Where
       multiple: true
-      options: [CLI on Windows, CLI on macOS, CLI on Linux, Desktop app on Windows, Desktop app on macOS]
+      options: [CLI on Windows, CLI on macOS, CLI on Linux, Desktop app on Windows, Desktop app on macOS, Desktop app on Linux, VS Code, Web or mobile]
     validations:
       required: true
   - type: textarea

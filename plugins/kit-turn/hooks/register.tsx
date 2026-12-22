@@ -1,10 +1,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { SessionChanges, Summary } from '../types'
-import { changesSince, git, newestRow, readUnpushed, rowsAfter, sessionChanges, snapshotOf } from './collect'
+import type { SessionChanges, Snapshot, Summary } from '../types'
+import { NOTHING_KNOWN, changesSince, git, newestRow, readUnpushed, rowsAfter, sessionChanges, snapshotOf } from './collect'
 import {
-  CLOCK_TICK_MS, PUSH_PROMPT, applyFileStats, buildSteps, clockTime, commitText, firstLine, formatElapsed, formatLine, maxFilesFrom, shortText, styleOption,
+  CLOCK_TICK_MS, PUSH_PROMPT, addEditedAgain, applyFileStats, buildSteps, clockTime, commitText, firstLine, formatElapsed, formatLine, maxFilesFrom, shortText, styleOption,
   summaryText, totals, fileText,
 } from './data'
 import type { Line } from './data'
@@ -15,12 +15,15 @@ import { PANE } from './state'
 import type { Actions, Ctx, View } from './state'
 
 const MAX_TIMES = 500
+/** The most files whose numbers at the session's start are kept through a reload of the plugin. */
+const MAX_BASE_FILES = 2_000
 
 const last = atom({ plugin: 'kit-turn', key: 'last' } as const, null as Summary | null, { shape: 'last-1' })
 const visible = atom({ plugin: 'kit-turn', key: 'visible' } as const, false)
 const running = atom({ plugin: 'kit-turn', key: 'running' } as const, null as { startedAt: number; now: number } | null)
 const expanded = atom({ plugin: 'kit-turn', key: 'expanded' } as const, false)
 const session = atom({ plugin: 'kit-turn', key: 'session' } as const, null as SessionChanges | null, { shape: 'session-1' })
+const sessionBase = atom({ plugin: 'kit-turn', key: 'sessionBase' } as const, null as Snapshot | null, { shape: 'base-1' })
 
 async function readView($: EngineInterface): Promise<View> {
   const [l, v, r, x, s] = await Promise.all([read($, last), read($, visible), read($, running), read($, expanded), read($, session)])
@@ -57,6 +60,8 @@ async function toast($: EngineInterface, text: string) {
 async function openPane($: EngineInterface, ctx: Ctx): Promise<boolean> {
   try {
     await $.ui.open({ id: PANE, title: ctx.t.paneTitle })
+    ctx.opened += 1
+    void refreshSession($, ctx)
     return true
   } catch {
     return false
@@ -145,6 +150,7 @@ function stopClock($: EngineInterface, ctx: Ctx) {
  */
 async function finish($: EngineInterface, ctx: Ctx, e: { answer: string; durationMs: number; isAborted: boolean; reason: string }) {
   stopClock($, ctx)
+  const number = ctx.finishing += 1
   const run = ctx.run
   ctx.run = null
   const times = ctx.times
@@ -154,13 +160,14 @@ async function finish($: EngineInterface, ctx: Ctx, e: { answer: string; duratio
   try { cwd = await $.session.cwd() } catch { /* no folder known */ }
   const baseline = run ? await run.baseline.catch(() => null) : null
   const row = run ? await run.row.catch(() => null) : null
-  const changed = cwd ? await changesSince($, cwd, baseline) : { files: null, commitsMade: 0, vcs: null, root: null, branch: null }
+  const changed = cwd ? await changesSince($, cwd, baseline) : NOTHING_KNOWN
   const asked = shortText(run?.prompt ?? '', 80)
   // With no turn start seen (no run), the rows are not guessed at: the steps are then just the start.
   const built = buildSteps({ messages: await rowsAfter($, run ? row : null), times, startedAt, endedAt, asked })
   // Version control's numbers when it can give them; Claude's own edits otherwise (marked as estimates).
-  const fromGit = changed.files !== null && !(changed.files.length === 0 && built.editedFiles.length > 0)
-  const files = fromGit ? changed.files : built.editedFiles.length > 0 ? built.editedFiles : changed.files
+  const listed = changed.files && addEditedAgain(changed.files, changed.all, built.editedFiles, changed.root)
+  const fromGit = listed !== null && !(listed.length === 0 && built.editedFiles.length > 0)
+  const files = fromGit ? listed : built.editedFiles.length > 0 ? built.editedFiles : listed
   const unpushed = await readUnpushed($, changed.vcs === 'git' ? changed.root : null)
   const summary: Summary = {
     startedAt, endedAt, durationMs: Math.max(0, e.durationMs || endedAt - startedAt),
@@ -168,36 +175,67 @@ async function finish($: EngineInterface, ctx: Ctx, e: { answer: string; duratio
     what: firstLine(e.answer), asked,
     files, filesApprox: !fromGit && files !== null, commitsMade: changed.commitsMade,
     tests: built.tests, testRuns: built.testRuns,
-    steps: applyFileStats(built.steps, fromGit ? changed.files : null), unpushed,
+    steps: applyFileStats(built.steps, fromGit ? listed : null, changed.root), ...(built.dropped ? { stepsDropped: built.dropped } : {}), unpushed,
   }
   ctx.turns += 1
+  // Slow git can make this one later than the turn after it, whose summary then stays.
+  if (number < ctx.shown) return
+  ctx.shown = number
   await update($, last, () => summary)
   // A turn that started meanwhile owns the clock and the card: leave them alone.
   if (!ctx.run) {
     await update($, running, () => null)
     await update($, visible, () => true)
   }
+  await refreshOpenPane($, ctx)
 }
 
 /**
- * The session's own change list, for the pane and /turn changes. It is read only when the pane is drawn and has no list yet or
- * one older than the last turn, never at the end of every turn.
+ * The session's own change list, for the pane: read each time the pane is opened and once after a turn while it is open.
+ * Never called while drawing: the engine refuses state writes there. Never throws.
  */
 async function refreshSession($: EngineInterface, ctx: Ctx) {
+  if (ctx.sessionBusy) return
+  ctx.sessionBusy = true
   try {
-    const l = await read($, last)
-    // ctx.sessionFor is the turn the list was last read for (0: before any turn); a draw never reads it twice for one turn.
-    const turnAt = l?.endedAt ?? 0
-    if (ctx.sessionBusy || (ctx.sessionFor !== null && ctx.sessionFor >= turnAt)) return
-    ctx.sessionBusy = true
-    ctx.sessionFor = turnAt
-    let cwd = ''
-    try { cwd = await $.session.cwd() } catch { /* no folder known */ }
-    const base = ctx.sessionBase ? await ctx.sessionBase.catch(() => null) : null
-    const sess = cwd ? await sessionChanges($, cwd, base, await $.clock.now()) : { at: await $.clock.now(), files: null, commitsMade: 0, unpushed: null }
-    await update($, session, () => sess)
-  } catch { /* the pane then shows no session list */ }
+    for (;;) {
+      // Asked again after each read: a turn can end, or the pane be opened again, during one.
+      const wanted = `${ctx.shown}/${ctx.opened}`
+      if (ctx.sessionFor === wanted) break
+      let cwd = ''
+      try { cwd = await $.session.cwd() } catch { /* no folder known */ }
+      const base = await ctx.sessionBase
+      const sess = cwd ? await sessionChanges($, cwd, base, await $.clock.now()) : { at: await $.clock.now(), files: null, commitsMade: 0, unpushed: null }
+      await update($, session, () => sess)
+      ctx.sessionFor = wanted
+    }
+  } catch { /* the pane keeps the list it has */ }
   ctx.sessionBusy = false
+}
+
+async function refreshOpenPane($: EngineInterface, ctx: Ctx) {
+  try {
+    if ((await $.ui.panes()).some(p => p.id === PANE)) await refreshSession($, ctx)
+  } catch { /* no panes here */ }
+}
+
+/** The working copy at the session's start: the one kept from before a reload of the plugin (not for a new conversation), else as it is now. Never throws. */
+async function startOfSession($: EngineInterface, isNew = false): Promise<Snapshot | null> {
+  try {
+    const kept = isNew ? null : await read($, sessionBase)
+    if (kept) return kept
+    const base = await snapshotOf($, await $.session.cwd())
+    await keepBase($, base)
+    return base
+  } catch {
+    return null
+  }
+}
+
+/** Keeps the start for a reload of the plugin. Never throws. */
+async function keepBase($: EngineInterface, base: Snapshot) {
+  const isLarge = Object.keys(base.files).length > MAX_BASE_FILES
+  await update($, sessionBase, () => (isLarge ? { ...base, files: {}, filesKnown: false } : base)).catch(() => undefined)
 }
 
 // --- /turn --------------------------------------------------------------------------------------------------
@@ -206,10 +244,10 @@ async function changesCommand($: EngineInterface, ctx: Ctx): Promise<string> {
   const t = ctx.t
   let cwd = ''
   try { cwd = await $.session.cwd() } catch { /* none */ }
-  const base = ctx.sessionBase ? await ctx.sessionBase.catch(() => null) : null
+  const base = await ctx.sessionBase
   const sess = cwd ? await sessionChanges($, cwd, base, await $.clock.now()) : null
   if (sess) await update($, session, () => sess)
-  if (!sess || sess.files === null) return `${t.changesHeader}\n${t.noRepo}`
+  if (!sess || sess.files === null) return `${t.changesHeader}\n${sess?.isUnread ? t.changesUnread : t.noRepo}`
   const tot = totals(sess.files)
   const lines = [t.changesHeader, sess.files.length ? t.sessionFiles(tot.n, tot.added, tot.removed) : t.paneSessionNone]
   for (const f of sess.files.slice(0, 40)) lines.push(`  ${fileText(f, t)}`)
@@ -230,8 +268,8 @@ async function doctor($: EngineInterface, ctx: Ctx): Promise<string> {
   let cwd = ''
   try { cwd = await $.session.cwd() } catch { /* none */ }
   const snap = cwd ? await snapshotOf($, cwd) : null
-  lines.push(snap ? { level: 'PASS', name: d.repo, detail: d.repoFound(snap.vcs, snap.branch) } : { level: 'WARN', name: d.repo, detail: d.repoNone })
-  if (snap && snap.vcs === 'git') {
+  lines.push(snap?.vcs ? { level: 'PASS', name: d.repo, detail: d.repoFound(snap.vcs, snap.branch) } : { level: 'WARN', name: d.repo, detail: d.repoNone })
+  if (snap?.vcs === 'git' && snap.root) {
     const up = await git($, ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], snap.root)
     if (up.ok) lines.push({ level: 'PASS', name: d.upstream, detail: d.upstreamFound(up.out.trim()) })
     else {
@@ -239,8 +277,8 @@ async function doctor($: EngineInterface, ctx: Ctx): Promise<string> {
       lines.push({ level: 'WARN', name: d.upstream, detail: remotes.ok && remotes.out.trim() ? d.upstreamNone : d.upstreamNoRemote })
     }
   }
-  const base = ctx.sessionBase ? await ctx.sessionBase.catch(() => null) : null
-  lines.push(base ? { level: 'PASS', name: d.baseline, detail: d.baselineFound((base.rev ?? '-').slice(0, 10)) } : { level: 'WARN', name: d.baseline, detail: d.baselineNone })
+  const base = await ctx.sessionBase
+  lines.push(base?.vcs ? { level: 'PASS', name: d.baseline, detail: d.baselineFound((base.rev ?? '-').slice(0, 10)) } : { level: 'WARN', name: d.baseline, detail: d.baselineNone })
   lines.push({ level: 'PASS', name: d.language, detail: ctx.lang })
   lines.push({ level: 'PASS', name: d.surface, detail: d.seen(ctx.turns) })
   return [d.header, ...lines.map(l => formatLine(l, d.fixLabel))].join('\n')
@@ -268,7 +306,7 @@ async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<{
 export const register: Register = (on, options) => {
   const ctx: Ctx = {
     cfg: readConfig(options), lang: 'en', t: stringsFor('en'), sessionBase: null, run: null, times: {},
-    timer: null, lastStatus: undefined, lastMinute: 0, turns: 0, pending: null, sessionBusy: false, sessionFor: null, actions: undefined as unknown as Actions,
+    timer: null, lastStatus: undefined, lastMinute: 0, turns: 0, finishing: 0, shown: 0, pending: null, sessionBusy: false, opened: 0, sessionFor: null, actions: undefined as unknown as Actions,
   }
 
   on('session.start', async ($, e, next) => {
@@ -278,12 +316,27 @@ export const register: Register = (on, options) => {
     try {
       await $.command.register({ name: 'turn', description: ctx.t.commandDescription, argumentHint: ctx.t.commandHint })
     } catch { /* no command; the card still works */ }
-    try {
-      const cwd = await $.session.cwd()
-      ctx.sessionBase = snapshotOf($, cwd).catch(() => null)
-    } catch { ctx.sessionBase = Promise.resolve(null) }
+    ctx.sessionBase = startOfSession($)
+    // A pane that stayed open through a reload of the plugin.
+    void refreshOpenPane($, ctx)
     return next(e)
   })
+
+  // After /clear, /resume or /branch another conversation goes on in this process, with empty state and no session.start of its own.
+  on('classic.SessionStart', async ($, e, next) => {
+    if (e.source === 'clear' || e.source === 'resume') {
+      ctx.sessionBase = startOfSession($, true)
+      // A summary still being built belongs to the conversation before.
+      ctx.shown = ctx.finishing += 1
+      void refreshOpenPane($, ctx)
+    } else if (e.source === 'fork') {
+      // A branch goes on with the same work, so the start stays; what the pane shows is read again.
+      void ctx.sessionBase?.then(base => (base ? keepBase($, base) : undefined))
+      ctx.opened += 1
+      void refreshOpenPane($, ctx)
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
@@ -329,18 +382,11 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'turn' }, async ($, e) => runCommand($, ctx, String(e.args ?? '').trim()))
 
-  // The band above the prompt is one site shared by every plugin: draw this plugin's part, then the parts of the
-  // plugins beneath it (next), stacked. A part with nothing to show hands the site on.
+  // Claude Code asks each plugin for its own row of the band and stacks them.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    let mine: { node: unknown; rows: number } | null = null
-    try { mine = renderBand($, ctx, e, await readView($)) } catch { mine = null }
-    if (!mine) return next(e)
-    const { Box } = $.ui.resolve(e)
-    const rest = await next({ ...e, props: { ...e.props, maxRows: Math.max(1, e.props.maxRows - mine.rows) } })
-    return <Box flexDirection="column">{mine.node as never}{rest}</Box>
+    let mine: unknown = null
+    try { mine = renderBand($, ctx, e, await readView($)) } catch { /* no row */ }
+    return mine ? mine as never : next(e)
   })
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    await refreshSession($, ctx)
-    return renderPane($, ctx, e, await readView($))
-  })
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => renderPane($, ctx, e, await readView($)))
 }

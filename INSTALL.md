@@ -21,8 +21,8 @@ pick several (in Claude Code, a multiple-choice question with several answers al
   pre-send estimate and a daily report. Needs nothing.
 - **kit-notify** (Notify): a sound and a notification when Claude finishes or needs you, and a queue for prompts typed
   while it works. Needs nothing.
-- **kit-safety** (Safety Net): one small hook that denies commands that lose work (`git stash`, `reset --hard`, force push,
-  `add -A`, ...), reading secret files, and deleting your Claude account folders. Needs Node 18+.
+- **kit-safety** (Safety Net): denies commands that lose work (`git stash`, `reset --hard`, force push, `add -A`, ...),
+  reading secret files, and deleting the home folder or Claude's own. Needs Claude Code 2.1.287 or later.
 - **kit-status** (Status Dot): a colored dot on each session in the desktop app's sidebar. Only does something in the
   desktop app.
 
@@ -41,6 +41,7 @@ gh auth status     # kit-cloud: must show a signed-in account
 
 - Claude Code missing or very old: tell the person to update Claude Code first (`claude update`), then stop.
 - Claude Code older than 2.1.292: the one-step shell install below does not exist yet; use the two-step form in step 2.
+- kit-safety asked for but Claude Code older than 2.1.287: `claude update` comes first; an earlier version cannot run it.
 - kit-cloud asked for but Node < 18 or missing, or `gh` missing or signed out: install the other plugins, then tell
   the person exactly what kit-cloud still needs (https://nodejs.org, https://cli.github.com, `gh auth login`).
   Do not install Node or gh, and never run `gh auth login` for them: signing in is theirs to do.
@@ -62,7 +63,7 @@ claude plugin install <plugin>@kit-claude-mods
 
 If the command asks a question it cannot answer
 non-interactively, give the person the in-session line instead and let them run it:
-`/plugin install <plugin> --marketplace KitTran1307/kit-claude-mods` (Claude Code 2.1.275 or later).
+`/plugin install <plugin> --marketplace KitTran1307/kit-claude-mods` (Claude Code 2.1.287 or later).
 
 Already installed? `claude plugin update <plugin>` brings it to the newest version.
 

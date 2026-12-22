@@ -1,5 +1,5 @@
 // The numbers behind the tips, the "why" card and the pre-send estimate. Every function here is pure: no engine, no clock.
-import { tierOf, tierWeight } from './model'
+import { cacheReadWeight, isStrong, tierOf, tierWeight } from './model'
 import type { CacheStamp, Calibration, Tier, TurnStat } from '../types'
 
 export type { CacheStamp, Calibration, TurnStat }
@@ -19,16 +19,18 @@ export type Usage = {
   model?: string
 }
 
-/** Relative weight of each kind of token (list-price ratios, plain input = 1). */
-export const TOKEN_WEIGHT = { input: 1, cacheRead: 0.1, cacheWrite: 1.25, output: 5 } as const
+/** Relative weight of each kind of token (list-price ratios, plain input = 1); a cache read's depends on the model. */
+export const TOKEN_WEIGHT = { input: 1, cacheWrite: 1.25, cacheWrite1h: 2, output: 5 } as const
 
 const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0)
 
 /** A turn's use in Sonnet-equivalent weighted tokens: cheap cache reads count little, writes and output count more. */
 export function weighted(u: Usage): number {
+  const writes = n(u.cache_creation_input_tokens)
+  const hour = Math.min(writes, n(u.ephemeral_1h_input_tokens))
   const raw =
-    n(u.input_tokens) * TOKEN_WEIGHT.input + n(u.cache_read_input_tokens) * TOKEN_WEIGHT.cacheRead +
-    n(u.cache_creation_input_tokens) * TOKEN_WEIGHT.cacheWrite + n(u.output_tokens) * TOKEN_WEIGHT.output
+    n(u.input_tokens) * TOKEN_WEIGHT.input + n(u.cache_read_input_tokens) * cacheReadWeight(u.model) +
+    (writes - hour) * TOKEN_WEIGHT.cacheWrite + hour * TOKEN_WEIGHT.cacheWrite1h + n(u.output_tokens) * TOKEN_WEIGHT.output
   return raw * tierWeight(u.model)
 }
 
@@ -37,9 +39,16 @@ export const totalTokens = (u: Usage): number =>
   n(u.input_tokens) + n(u.output_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens)
 
 // ---------- the prompt cache ----------
-export type CacheInfo = { state: 'warm' | 'cold' | 'unknown'; idleMs: number; leftMs: number }
+export type CacheInfo = { state: 'warm' | 'cold' | 'unknown'; idleMs: number; leftMs: number; ttlMs: number; recache?: number }
 
-/** The cache stamp of a finished reply: it lives 1 hour when the reply wrote 1-hour entries, 5 minutes when it wrote 5-minute ones, and as long as before when it only read. */
+/** The cache as the engine reports it; null when nothing is cached. */
+export function engineStamp(p: { expiresAt?: number; ttl: string; recacheTokens?: number }): CacheStamp | null {
+  if (typeof p.expiresAt !== 'number') return null
+  const ttlMs = p.ttl === '1h' ? CACHE_TTL_1H_MS : CACHE_TTL_5M_MS
+  return { at: p.expiresAt - ttlMs, ttlMs, ...(typeof p.recacheTokens === 'number' ? { recache: p.recacheTokens } : {}) }
+}
+
+/** The cache stamp of a finished reply, for a Claude Code that does not report the cache: it lives 1 hour when the reply wrote 1-hour entries, 5 minutes when it wrote 5-minute ones, and as long as before when it only read. */
 export function stampOf(u: Usage | undefined, at: number, previous?: CacheStamp | null): CacheStamp | null {
   if (!u) return previous ?? null
   if (n(u.ephemeral_1h_input_tokens) > 0) return { at, ttlMs: CACHE_TTL_1H_MS }
@@ -49,10 +58,11 @@ export function stampOf(u: Usage | undefined, at: number, previous?: CacheStamp 
 }
 
 export function cacheInfo(stamp: CacheStamp | null | undefined, now: number): CacheInfo {
-  if (!stamp || !Number.isFinite(stamp.at) || now <= 0) return { state: 'unknown', idleMs: 0, leftMs: 0 }
+  if (!stamp || !Number.isFinite(stamp.at) || now <= 0) return { state: 'unknown', idleMs: 0, leftMs: 0, ttlMs: 0 }
   const idleMs = Math.max(0, now - stamp.at)
   const leftMs = stamp.ttlMs - idleMs
-  return leftMs > 0 ? { state: 'warm', idleMs, leftMs } : { state: 'cold', idleMs, leftMs: 0 }
+  const rest = { idleMs, ttlMs: stamp.ttlMs, ...(stamp.recache === undefined ? {} : { recache: stamp.recache }) }
+  return leftMs > 0 ? { state: 'warm', leftMs, ...rest } : { state: 'cold', leftMs: 0, ...rest }
 }
 
 // ---------- calibration ----------
@@ -63,15 +73,10 @@ export const NO_CALIBRATION_VALUE: Calibration = { pct: 0, weighted: 0, turns: 0
 export const MIN_POINTS = 3
 export const MIN_TURNS = 3
 
-/**
- * Adds a turn to the totals. `windowPct` is the 5-hour percentage now, `lastPct` the one before the turn; a percentage that
- * went down is a new window and starts the totals over. A turn with no known percentage adds its tokens only when the
- * totals already hold some (so the rate does not drift), never a guess.
- */
-export function addTurn(c: Calibration, spent: number, lastPct: number | null, windowPct: number | null): Calibration {
-  if (lastPct === null || windowPct === null || !Number.isFinite(lastPct) || !Number.isFinite(windowPct)) return c
-  if (windowPct < lastPct) return { pct: 0, weighted: 0, turns: 0 }
-  return { pct: c.pct + (windowPct - lastPct), weighted: c.weighted + Math.max(0, spent), turns: c.turns + 1 }
+/** Adds a turn to the totals: the weighted tokens it spent and the points it moved. With no measured points it teaches nothing. */
+export function addTurn(c: Calibration, spent: number, points: number | null): Calibration {
+  if (points === null || !(spent > 0)) return c
+  return { pct: c.pct + points, weighted: c.weighted + spent, turns: c.turns + 1 }
 }
 
 /** The 5-hour percentage while its window is still open; null once the window's reset time has passed (the number is old). */
@@ -81,21 +86,30 @@ export function livePct(pct: number | null, resetsAt: string | null, now: number
   return Number.isFinite(end) && end <= now ? null : pct
 }
 
-/** A window's high-water mark in the store: the highest percentage any session has credited in the window named `resetsAt`. */
-export type HighWater = { resetsAt: string; pct: number }
+/** The parts of the 5-hour window named `resetsAt` that turns of any session were credited with: apart, in percent. */
+export type Counted = { resetsAt: string; spans: Array<[from: number, to: number]> }
+
+/** What the store holds as `Counted`; null when it is of another shape. */
+export function countedFrom(raw: unknown): Counted | null {
+  const c = raw as Partial<Counted> | null | undefined
+  if (!c || typeof c.resetsAt !== 'string' || !Array.isArray(c.spans)) return null
+  return { resetsAt: c.resetsAt, spans: c.spans.filter(s => Array.isArray(s) && Number.isFinite(s[0]) && Number.isFinite(s[1])) }
+}
 
 /**
  * The points a turn is credited with. The 5-hour percentage belongs to the account, so with two sessions open each sees
- * the other's spending move it: only what rose above the window's high-water mark is credited, once.
+ * the other's spending move it: a turn gets the part of its rise no other turn was credited with, and only what it gets is
+ * marked as counted. Without a baseline nobody can say whose the rise was: it stays open to a turn that saw it whole.
  */
-export function credit(base: number | null, after: number | null, resetsAt: string | null, hw: HighWater | null): { points: number; hw: HighWater | null } {
-  if (after === null || !Number.isFinite(after)) return { points: 0, hw }
-  const same = hw !== null && resetsAt !== null && hw.resetsAt === resetsAt
-  const floor = base === null ? (same ? hw.pct : after) : same ? Math.max(base, hw.pct) : base
-  return {
-    points: Math.max(0, after - floor),
-    hw: resetsAt === null ? hw : { resetsAt, pct: same ? Math.max(hw.pct, after) : after },
-  }
+export function credit(base: number | null, after: number | null, resetsAt: string | null, counted: Counted | null): { points: number; counted: Counted | null } {
+  if (base === null || after === null || !(after > base)) return { points: 0, counted }
+  if (resetsAt === null) return { points: after - base, counted }
+  const spans = counted?.resetsAt === resetsAt ? counted.spans : []
+  const taken = spans.reduce((sum, [from, to]) => sum + Math.max(0, Math.min(to, after) - Math.max(from, base)), 0)
+  const touches = ([from, to]: [number, number]): boolean => to >= base && from <= after
+  const joined = spans.filter(touches)
+  const span: [number, number] = [Math.min(base, ...joined.map(s => s[0])), Math.max(after, ...joined.map(s => s[1]))]
+  return { points: Math.max(0, after - base - taken), counted: { resetsAt, spans: [...spans.filter(s => !touches(s)), span] } }
 }
 
 export const isCalibrated = (c: Calibration): boolean => c.turns >= MIN_TURNS && c.pct >= MIN_POINTS && c.weighted > 0
@@ -111,11 +125,12 @@ export const KEEP_TURNS = 8
 const avg = (xs: number[]): number => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0)
 
 /** What the next turn is expected to use, in weighted tokens, from the context size, the cache and what recent turns looked like. */
-export function expectedWeighted(ctxTokens: number, recent: readonly TurnStat[], cache: 'warm' | 'cold' | 'unknown', model: string): number {
+export function expectedWeighted(ctxTokens: number, recent: readonly TurnStat[], cache: CacheInfo, model: string): number {
   const steps = Math.max(1, Math.round(avg(recent.slice(-5).map(t => t.steps)) || 1))
   const output = avg(recent.slice(-5).map(t => t.output))
-  const first = cache === 'cold' ? TOKEN_WEIGHT.cacheWrite : TOKEN_WEIGHT.cacheRead
-  const reads = ctxTokens * (first + TOKEN_WEIGHT.cacheRead * (steps - 1))
+  const read = cacheReadWeight(model)
+  const write = cache.ttlMs === CACHE_TTL_1H_MS ? TOKEN_WEIGHT.cacheWrite1h : TOKEN_WEIGHT.cacheWrite
+  const reads = ctxTokens * ((cache.state === 'cold' ? write : read) + read * (steps - 1))
   return (reads + output * TOKEN_WEIGHT.output) * tierWeight(model)
 }
 
@@ -126,14 +141,14 @@ export const uncertainty = (c: Calibration): number => Math.min(0.8, 0.2 + 1 / M
 
 /** The share of the 5-hour window the next turn is expected to use; null until the rate is calibrated or without a context size. */
 export function estimateTurn(
-  c: Calibration, ctxTokens: number | null, recent: readonly TurnStat[], cache: 'warm' | 'cold' | 'unknown', model: string,
+  c: Calibration, ctxTokens: number | null, recent: readonly TurnStat[], cache: CacheInfo, model: string,
 ): Estimate | null {
   const rate = rateOf(c)
   if (rate === null || ctxTokens === null || ctxTokens <= 0) return null
   const mid = rate * expectedWeighted(ctxTokens, recent, cache, model)
   const u = uncertainty(c)
-  const warm = rate * expectedWeighted(ctxTokens, recent, 'warm', model)
-  const cold = rate * expectedWeighted(ctxTokens, recent, 'cold', model)
+  const warm = rate * expectedWeighted(ctxTokens, recent, { ...cache, state: 'warm' }, model)
+  const cold = rate * expectedWeighted(ctxTokens, recent, { ...cache, state: 'cold' }, model)
   return { low: mid * (1 - u), mid, high: mid * (1 + u), coldExtra: Math.max(0, cold - warm) }
 }
 
@@ -164,6 +179,8 @@ export function compactSavingPct(tokens: number, window: number): number {
 
 /** A cold cache on a context this big is worth a word: re-reading it is not discounted. */
 export const BIG_CONTEXT_TOKENS = 50_000
+/** Up to this size a model switch re-reads little; above it, dropping a warm cache costs more than light work saves. */
+export const CHEAP_SWITCH_TOKENS = 20_000
 export const MANY_AGENTS = 3
 const LIGHT = { turns: 3, steps: 3, output: 1200 } as const
 
@@ -172,6 +189,9 @@ export function isLightWork(recent: readonly TurnStat[]): boolean {
   const last = recent.slice(-LIGHT.turns)
   return last.length >= LIGHT.turns && last.every(t => t.steps <= LIGHT.steps && t.output <= LIGHT.output && t.subagents === 0)
 }
+
+/** Whether a model switch now throws away a warm cache worth keeping (each model has its own). */
+const switchDropsCache = (f: TipFacts): boolean => f.cache.state === 'warm' && (f.ctxTokens ?? 0) >= CHEAP_SWITCH_TOKENS
 
 /** Every tip that applies now, most useful first. */
 export function activeTips(f: TipFacts): Tip[] {
@@ -182,10 +202,9 @@ export function activeTips(f: TipFacts): Tip[] {
   }
   if (f.agentsRunning >= MANY_AGENTS) tips.push({ kind: 'agents', count: f.agentsRunning })
   if (f.cache.state === 'cold' && f.ctxTokens !== null && f.ctxTokens >= BIG_CONTEXT_TOKENS) {
-    tips.push({ kind: 'cache', idleMin: Math.floor(f.cache.idleMs / MINUTE_MS), tokens: f.ctxTokens })
+    tips.push({ kind: 'cache', idleMin: Math.floor(f.cache.idleMs / MINUTE_MS), tokens: f.cache.recache ?? f.ctxTokens })
   }
-  const tier = tierOf(f.model)
-  if (tier === 'opus' && isLightWork(f.recent)) tips.push({ kind: 'model', tier })
+  if (isStrong(f.model) && isLightWork(f.recent) && !switchDropsCache(f)) tips.push({ kind: 'model', tier: tierOf(f.model) })
   return tips
 }
 
@@ -207,43 +226,51 @@ export type Why = {
   timesSonnet: number
   agentsRunning: number
   agentsLastTurn: number
-  /** Share of the 5-hour window the last turn used (estimated from the calibrated rate), or null. */
+  /** Share of the 5-hour window the last turn used (measured, or estimated from the calibrated rate), or null. */
   lastTurnPct: number | null
   /** What the last turn did: model steps, tokens and the size of its answer; null before the first turn. */
   lastTurn: { steps: number; tokens: number } | null
-  /** Average per turn this window, or null. */
+  /** Average of the recent turns at the calibrated rate, or null. */
   avgTurnPct: number | null
   cache: CacheInfo
   savePct: number
   /** Whether a cheaper model would help: the model is a strong one. */
   canSwitch: boolean
+  /** Whether switching now re-reads the conversation at full price. */
+  switchDropsCache: boolean
 }
+
+/** A measured share this many times the estimate is mostly somebody else's use. */
+const OUTLIER = 3
 
 export function whyOf(f: TipFacts, c: Calibration, last: TurnStat | null): Why {
   const rate = rateOf(c)
-  const w = tierWeight(f.model)
+  const estimated = last && rate !== null ? Math.min(rate * last.spent, last.rise ?? Infinity) : null
+  const measured = last?.pct || null
   return {
     ctxTokens: f.ctxTokens,
     ctxPct: f.ctxPct,
     window: f.window,
     model: f.model,
-    timesSonnet: w,
+    timesSonnet: tierWeight(f.model),
     agentsRunning: f.agentsRunning,
     agentsLastTurn: last?.subagents ?? 0,
-    lastTurnPct: last ? (last.pct > 0 ? last.pct : rate !== null ? rate * last.spent : null) : null,
+    lastTurnPct: measured !== null && (estimated === null || measured <= OUTLIER * estimated) ? measured : estimated,
     lastTurn: last ? { steps: last.steps, tokens: last.tokens } : null,
-    avgTurnPct: isCalibrated(c) ? c.pct / c.turns : null,
+    avgTurnPct: rate !== null && f.recent.length > 0 ? rate * avg(f.recent.map(t => t.spent)) : null,
     cache: f.cache,
     savePct: f.ctxTokens !== null && f.window !== null ? compactSavingPct(f.ctxTokens, f.window) : 0,
-    canSwitch: tierOf(f.model) === 'opus',
+    canSwitch: isStrong(f.model),
+    switchDropsCache: switchDropsCache(f),
   }
 }
 
 // ---------- formatting ----------
-/** 156000 -> 156k, 1250000 -> 1.3M, 900 -> 900. */
+/** 156000 -> 156k, 1250000 -> 1.3M, 5661200000 -> 5.7B, 900 -> 900. */
 export function fmtTokens(t: number): string {
   if (!Number.isFinite(t) || t < 0) return '0'
-  if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (t >= 999_950_000) return `${(t / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B`
+  if (t >= 999_500) return `${(t / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (t >= 10_000) return `${Math.round(t / 1000)}k`
   if (t >= 1000) return `${(t / 1000).toFixed(1).replace(/\.0$/, '')}k`
   return String(Math.round(t))

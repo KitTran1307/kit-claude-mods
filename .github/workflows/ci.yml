@@ -10,19 +10,38 @@ permissions:
 
 env:
   # The Claude Code this check is pinned to, so a run can be repeated.
-  CLAUDE_CODE_VERSION: 2.1.330
+  CLAUDE_CODE_VERSION: 2.1.353
 
 jobs:
   validate:
     name: Validate plugins
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [22, 26]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Every YAML file under .github parses
+        run: python3 -c "import glob, yaml; [yaml.safe_load(open(f, encoding='utf-8')) for f in glob.glob('.github/**/*.yml', recursive=True)]"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm install -g "@anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}"
+      - name: Validate the marketplace and each plugin
+        run: node scripts/plugins.mjs validate
+      - name: Test each plugin that ships tests
+        run: node scripts/plugins.mjs test
+
+  core:
+    name: Core tests
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npm install -g "@anthropic-ai/claude-code@${{ env.CLAUDE_CODE_VERSION }}"
-      - name: Validate the marketplace and each plugin
-        run: |
-          claude plugin validate .
-          for p in plugins/*/; do claude plugin validate "$p"; done
+      - run: npm run core

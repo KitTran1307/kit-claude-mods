@@ -1,0 +1,28 @@
+name: min-version
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: ${{ matrix.plugin }} on Claude Code ${{ matrix.version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Claude Code each plugin's README names: an event it does not know stops the whole plugin there.
+        include:
+          - { plugin: kit-notify, version: 2.1.287 }
+          - { plugin: kit-todos, version: 2.1.287 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm install -g "@anthropic-ai/claude-code@${{ matrix.version }}"
+      - run: claude plugin validate "plugins/${{ matrix.plugin }}"

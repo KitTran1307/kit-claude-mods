@@ -1,6 +1,6 @@
 # Turn Card privacy policy
 
-Last updated: 2026-11-25.
+Last updated: 2026-12-22.
 
 Turn Card is a Claude Code plugin that draws a summary card above the prompt box at the end of each turn. It runs
 entirely on your own computer, inside Claude Code.
@@ -14,15 +14,16 @@ Only on your computer, only to build the summary:
   and git's own "commit made" line), and the time each step ended. Only counts, file names and the first line of
   Claude's final answer or of your request are kept, for the current session, in Claude Code's plugin state.
 - **What changed in your working folder**, through Claude Code's version-control interface and read-only git commands
-  (`git diff --numstat`, `git rev-list --count`, `git log`, `git rev-parse`, `git remote`, `git --version`):
+  (`git diff --numstat`, `git ls-files`, `git rev-list`, `git log`, `git rev-parse`, `git remote`, `git --version`):
   the names of changed files, lines added and removed, and the commits that are not pushed yet. It never changes the
   repository: no add, commit, checkout, stash or push.
 - **Claude Code's `language` setting**, only to choose English or Vietnamese when the option is `auto`.
 
 ## What it stores
 
-Nothing outside Claude Code. While a session runs it keeps the latest summary in Claude Code's plugin state for that
-session. It writes no file.
+Nothing outside Claude Code. While a session runs it keeps the latest summary, the session's list of changes, and the
+revision and changed files the folder had when the session started, in Claude Code's plugin state for that session. It
+writes no file.
 
 ## What it sends
 

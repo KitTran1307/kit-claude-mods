@@ -3,8 +3,9 @@
 //
 // The Claude Code type declarations (claude-code, claude-code-tools, claude-code-mcp) are written by Claude Code itself
 // into plugins/<name>/.claude-plugin/types when it loads a plugin; they are not in git, and some plugins have never
-// been loaded on this machine or hold an older copy. So the newest copy found in any plugin (or the folder named by
-// KIT_CC_TYPES) is used for all of them. With none present the check FAILS (it never passes by skipping); load a plugin once in Claude Code, or set KIT_CC_TYPES.
+// been loaded on this machine or hold an older copy. So one copy is used for all of them: the folder named by KIT_CC_TYPES
+// when it is set, else the newest found in any plugin. With none present the check FAILS (it never passes by skipping);
+// load a plugin once in Claude Code, or set KIT_CC_TYPES.
 //
 // Usage: node scripts/typecheck.mjs [plugin ...]
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -20,16 +21,17 @@ const names = readdirSync(pluginsDir).filter((n) => existsSync(join(pluginsDir, 
 const wanted = process.argv.slice(2);
 
 function typesDirs() {
-  const found = [];
-  if (process.env.KIT_CC_TYPES) found.push(resolve(process.env.KIT_CC_TYPES));
-  for (const n of names) found.push(join(pluginsDir, n, '.claude-plugin', 'types'));
+  const named = process.env.KIT_CC_TYPES;
+  const found = named ? [resolve(named)] : names.map((n) => join(pluginsDir, n, '.claude-plugin', 'types'));
   return found.filter((d) => existsSync(join(d, 'claude-code', 'index.d.ts')) && existsSync(join(d, 'tsconfig.json')));
 }
 const mtime = (d) => statSync(join(d, 'claude-code', 'index.d.ts')).mtimeMs;
 const types = typesDirs().sort((a, b) => mtime(b) - mtime(a))[0];
 
 if (!types) {
-  console.error('typecheck: FAILED, no Claude Code type declarations found (Claude Code writes them when it loads a plugin; or set KIT_CC_TYPES)');
+  console.error(process.env.KIT_CC_TYPES
+    ? 'typecheck: FAILED, the folder in KIT_CC_TYPES holds no Claude Code type declarations'
+    : 'typecheck: FAILED, no Claude Code type declarations found (Claude Code writes them when it loads a plugin; or set KIT_CC_TYPES)');
   process.exit(1);
 }
 if (!existsSync(tsc)) {

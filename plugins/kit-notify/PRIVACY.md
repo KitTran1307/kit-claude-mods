@@ -8,7 +8,8 @@ you, keeps a queue of prompts, and shows a welcome-back card. It runs entirely o
 ## What it reads
 
 - Events Claude Code reports to it: a turn finished (its length and the first line of its answer), a permission prompt or
-  question is waiting (its text), a tool ran, you typed or sent something (the time, never the keys).
+  question is waiting (its text), a tool ran, the session is working, waiting or idle, you typed or sent
+  something (the time, never the keys).
 - The text of the prompt box: to see whether you are in the middle of typing before it sends a queued prompt, and to put
   it in the queue when you press "Queue what I typed".
 - Claude Code's own `language` setting, once at session start, only to choose English or Vietnamese.

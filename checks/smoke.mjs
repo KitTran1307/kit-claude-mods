@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Smoke (protected: see AGENTS.md). Read-only: it only runs the guard hook on sample input and GETs public files.
-//   node checks/smoke.mjs              what is live now plus a real hook run
+// Smoke (protected: see AGENTS.md). Read-only: it only runs the guard on sample input and GETs public files.
+//   node checks/smoke.mjs              what is live now plus a run of the guard
 //   node checks/smoke.mjs --released   also expects THIS tree to be the published one (run after a release; the release script does)
 import { readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -24,17 +24,18 @@ async function get(path) {
   return r.text()
 }
 
-await check('hook run: git stash is denied, git status is allowed (real process, real payload)', () => {
-  const run = (command) => spawnSync(process.execPath, [join(root, 'plugins/kit-safety/hooks/guard.mjs')], {
-    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: root }), encoding: 'utf8', env: { ...process.env, KIT_SAFETY_CONFIG: join(root, 'no-such.json') } })
-  const d = run('git stash'), a = run('git status -sb')
-  need(d.status === 0 && JSON.parse(d.stdout).hookSpecificOutput.permissionDecision === 'deny', 'git stash not denied: ' + d.stdout + d.stderr)
-  need(a.status === 0 && a.stdout === '', 'git status not allowed: ' + a.stdout + a.stderr)
+await check('guard run: git stash is denied, git status is allowed, and the plugin loads that guard', async () => {
+  const { evaluate, loadConfig } = await import('../plugins/kit-safety/hooks/guard.mjs')
+  const cfg = await loadConfig({ env: {}, home: '', read: async () => undefined })
+  const run = (command) => evaluate({ tool_name: 'Bash', tool_input: { command }, cwd: root }, cfg, {}, { home: '', exists: async () => false, isDir: async () => false })
+  need(/git stash is not allowed/.test(await run('git stash')), 'git stash not denied')
+  need(await run('git status -sb') === '', 'git status denied')
+  need(JSON.parse(local('plugins/kit-safety/hooks/hooks.json')).modules?.[0] === './register.ts', 'hooks.json does not load register.ts')
+  need(local('plugins/kit-safety/hooks/register.ts').includes("from './guard.mjs'"), 'register.ts does not use guard.mjs')
 })
-await check('local marketplace lists kit-safety with a hook file and a version', () => {
+await check('local marketplace lists kit-safety with a version', () => {
   const m = JSON.parse(local('.claude-plugin/marketplace.json'))
   need(m.plugins.some((p) => p.name === 'kit-safety'), 'kit-safety missing')
-  need(JSON.parse(local('plugins/kit-safety/hooks/hooks.json')).hooks.PreToolUse.length === 1, 'PreToolUse hook missing')
   need(/^\d+\.\d+\.\d+$/.test(JSON.parse(local('plugins/kit-safety/.claude-plugin/plugin.json')).version), 'bad version')
 })
 let live

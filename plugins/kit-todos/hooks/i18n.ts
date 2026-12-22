@@ -47,7 +47,7 @@ const en = {
 
   // /todo
   usage: (withSuggestions: boolean) =>
-    `Usage: /todo | /todo add <task> | /todo done <number> | /todo claim${withSuggestions ? ' | /todo suggestions | /todo accept <number|all> | /todo reject <number|all>' : ''}`,
+    `Usage: /todo | /todo add <task> | /todo done <number> | /todo claim${withSuggestions ? ' | /todo suggestions | /todo accept <number|all> | /todo reject <number|all>' : ''} | /todo doctor`,
   commandDescription: (withSuggestions: boolean) =>
     `To-do list: open the pane, /todo add <task>, /todo done <number>, /todo claim${withSuggestions ? ', /todo suggestions' : ''}, /todo doctor`,
   commandHint: (withSuggestions: boolean) =>
@@ -66,6 +66,7 @@ const en = {
   repoUnknown: 'the repository of this session is unknown.',
   thisProject: 'this project',
   listHeader: (project: string, n: number) => `Tasks for ${project} (${n}):`,
+  moreInReply: (n: number) => `${n} more: open the list to see them.`,
   looseHint: (n: number) => `${plural(n, 'task is', 'tasks are')} matched by folder name only, so other folders with this name show ${n === 1 ? 'it' : 'them'} too.`,
   elsewhereHint: (n: number) => `${plural(n, 'task for this folder name is', 'tasks for this folder name are')} linked to another repository and hidden here (for example after you moved this repository or changed its remote).`,
   claimHint: 'Run /todo claim to link them to this repository.',
@@ -179,7 +180,7 @@ const vi: Strings = {
   suggestionAdded: text => `Đã thêm: ${text}`,
 
   usage: withSuggestions =>
-    `Cách dùng: /todo | /todo add <việc> | /todo done <số> | /todo claim${withSuggestions ? ' | /todo suggestions | /todo accept <số|all> | /todo reject <số|all>' : ''}`,
+    `Cách dùng: /todo | /todo add <việc> | /todo done <số> | /todo claim${withSuggestions ? ' | /todo suggestions | /todo accept <số|all> | /todo reject <số|all>' : ''} | /todo doctor`,
   commandDescription: withSuggestions =>
     `Việc cần làm: mở bảng, /todo add <việc>, /todo done <số>, /todo claim${withSuggestions ? ', /todo suggestions' : ''}, /todo doctor`,
   commandHint: withSuggestions =>
@@ -198,6 +199,7 @@ const vi: Strings = {
   repoUnknown: 'chưa biết kho mã của phiên này.',
   thisProject: 'dự án này',
   listHeader: (project, n) => `Việc cần làm của ${project} (${n}):`,
+  moreInReply: n => `Còn ${n} việc nữa: mở danh sách để xem.`,
   looseHint: n => `${n} việc chỉ khớp theo tên thư mục, nên các thư mục khác cùng tên cũng hiện ${n === 1 ? 'việc này' : 'chúng'}.`,
   elsewhereHint: n => `${n} việc của thư mục tên này được gắn với kho mã khác nên bị ẩn ở đây (ví dụ sau khi bạn chuyển kho mã hoặc đổi remote).`,
   claimHint: 'Gõ /todo claim để gắn chúng vào kho mã này.',

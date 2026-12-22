@@ -8,7 +8,7 @@ import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 import type { CloudRow } from '../types'
 import { STRINGS, changeText, languageFromSetting, languageOption } from './i18n'
 import type { LanguageOption, Strings } from './i18n'
-import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch } from './status'
+import { GROUP_COLOR, MAX_TEXT, pipeline, pipelineRows, allDeployed, allDone, deployCheckable, deployKey, deployResult, withDeploy, wakeWorthy, accountName, checkLine, cleanText, flagValue, olderThan, pilotLacks, prNumber, parseQuestions, rowIdAt, safeUrl, agoText, asideNote, bandPlan, changes, fit, fromHub, ghSlug, githubNote, groupDot, headerFit, headline, inScope, markOf, rowLayout, wrappedRows, parseCommand, queueFileName, queueHasEvents, shortTitle, snapshot, staleNote, table, waiterNote, wakeBatch, watchLost } from './status'
 import type { BandLine, Check, HubRow, PilotQuestion, Scope, ScopeMode, Snapshot } from './status'
 
 const rows = atom({ plugin: 'kit-cloud', key: 'rows' } as const, [] as CloudRow[], { shape: 'rows-1' })
@@ -91,7 +91,8 @@ async function pilotCli($: EngineInterface): Promise<string> {
     const file = `${await hubDir($)}/install.json`
     if (!(await $.fs.exists(file))) return ''
     const cli = (JSON.parse(String(await $.fs.read(file))) as { cli?: unknown }).cli
-    return typeof cli === 'string' && /cloud-pilot\.mjs$/.test(cli) ? cli : ''
+    // install.json outlives an uninstall or a removed folder: the file itself says whether cloud-pilot is there.
+    return typeof cli === 'string' && /cloud-pilot\.mjs$/.test(cli) && (await $.fs.exists(cli)) ? cli : ''
   } catch {
     return ''
   }
@@ -131,17 +132,40 @@ async function findScope($: EngineInterface, cwd: string): Promise<Scope> {
   }
 }
 
-/** Runs the cloud-pilot CLI as this session; resolves its one JSON line, or { ok:false, message } when it cannot run. */
-async function hub($: EngineInterface, args: string[]): Promise<Record<string, unknown>> {
+/** Reads the repo again before a command about it: /cd or a worktree move may have changed the session's folder. */
+async function rescope($: EngineInterface): Promise<void> {
+  const before = slug
+  const place = () => scope?.slug || scope?.repoRoot
+  const from = place()
+  let folder = startCwd
+  try { folder = (await $.session.root()) || folder } catch { /* an older Claude Code: the start folder */ }
+  scope = await findScope($, folder)
+  if (slug !== before) lastQuestions = null
+  // Another repo's sessions are another list: the next refresh seeds it, or the ones left behind would count as finished.
+  if (place() !== from && (settings.scope === 'repo' || settings.scope === 'account+repo')) {
+    previous = null
+    wasAllDone = null
+  }
+}
+
+/** Whole-command limits: cloud-pilot's own (30 s per account it tries to send from, a slow gh, a sign-in being renewed) end before these. */
+const SEND_MS = 300_000
+const DOCTOR_MS = 6 * 60_000
+
+/**
+ * Runs the cloud-pilot CLI as this session (or `sid`); resolves its one JSON line, or { ok:false, message } when it
+ * cannot run; `timedOut` when it was cut off, so what it was doing may be done.
+ */
+async function hub($: EngineInterface, args: string[], { timeoutMs = 30_000, sid = '' } = {}): Promise<Record<string, unknown>> {
   const cli = await pilotCli($)
   if (!cli) return { ok: false, missing: true, message: t.installPilot }
   // CLOUD_PILOT_DIR always: cloud-pilot and this module then agree on the folder whatever HOME says.
-  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id(), CLOUD_PILOT_DIR: await hubDir($) }
+  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: sid || (await $.session.id()), CLOUD_PILOT_DIR: await hubDir($) }
   if (!settings.notifications) env.CLOUD_PILOT_NOTIFY = '0'
   if (settings.deleteMergedBranches) env.CLOUD_PILOT_DELETE_MERGED = '1'
   try {
     const r = await $.process.run(['node', cli, ...args], {
-      cwd: scope?.repoRoot, env, timeoutMs: 30_000,
+      cwd: scope?.repoRoot, env, timeoutMs,
     })
     const line = r.stdout.trim().split(/\r?\n/).pop() ?? ''
     try {
@@ -150,19 +174,23 @@ async function hub($: EngineInterface, args: string[]): Promise<Record<string, u
       return { ok: false, message: (r.stderr || r.stdout).trim().slice(0, 300) || `exit ${r.exitCode}` }
     }
   } catch (err) {
-    return { ok: false, message: t.nodeFailed((err as Error).message) }
+    const message = String((err as Error)?.message ?? err)
+    return /still running after|timed? ?out/i.test(message) ? { ok: false, timedOut: true, message: t.pilotSlow } : { ok: false, message: t.nodeFailed(message) }
   }
 }
 
-type HubFile = { rows: HubRow[]; polledMs?: number; waiting?: string[]; queued?: Record<string, number>; errors?: Record<string, unknown>; accounts?: Record<string, unknown> }
+/** `live`: anything the hub must keep polling, this session's or not. */
+type HubFile = { rows: HubRow[]; watches: HubRow[]; live: boolean; polledMs?: number; waiting?: string[]; queued?: Record<string, number>; errors?: Record<string, unknown>; accounts?: Record<string, unknown> }
 
 async function readHub($: EngineInterface): Promise<HubFile> {
   if (!statePath) statePath = `${await hubDir($)}/state.json`
-  if (!(await $.fs.exists(statePath))) return { rows: [] }
+  if (!(await $.fs.exists(statePath))) return { rows: [], watches: [], live: false }
   const parsed = JSON.parse(String(await $.fs.read(statePath))) as { rows?: unknown; hub?: { polledMs?: number }; waiting?: unknown; queued?: unknown; errors?: unknown; accounts?: unknown }
-  const list = Array.isArray(parsed?.rows) ? (parsed.rows as HubRow[]) : []
+  const list = (Array.isArray(parsed?.rows) ? (parsed.rows as HubRow[]) : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string')
   return {
-    rows: list.filter(r => r && typeof r === 'object' && r.kind === 'branch' && typeof r.id === 'string'),
+    rows: list.filter(r => r.kind === 'branch'),
+    watches: list.filter(r => r.kind === 'repo' && r.discover),
+    live: list.some(r => r.active),
     polledMs: typeof parsed?.hub?.polledMs === 'number' ? parsed.hub.polledMs : undefined,
     waiting: Array.isArray(parsed?.waiting) ? parsed.waiting.filter((x): x is string => typeof x === 'string') : undefined,
     queued: parsed?.queued && typeof parsed.queued === 'object' ? (parsed.queued as Record<string, number>) : undefined,
@@ -178,9 +206,11 @@ async function readHub($: EngineInterface): Promise<HubFile> {
 async function refresh($: EngineInterface, timer = false): Promise<void> {
   try {
     const file = await readHub($)
-    const sid = await $.session.id()
-    const mine = scope ? file.rows.filter(r => inScope(r, { ...scope!, sessionId: sid }, settings.scope)) : file.rows
     const nowMs = await $.clock.now()
+    const sid = await $.session.id()
+    // /clear and an in-app /resume go on under a new id, and no session.start fires for them.
+    if (sid !== sessionId) { resetSession(); sessionId = sid }
+    const mine = scope ? file.rows.filter(r => inScope(r, { ...scope!, sessionId: sid }, settings.scope)) : file.rows
     const list = withDeploy(mine.map(fromHub), deploys, t, Boolean(settings.deployCheck))
     // Before any further await: a timer refresh and a command's refresh must not both announce the same change.
     const happened = changes(previous, list)
@@ -188,12 +218,10 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     // Also before any await: a slower refresh holding an older list must not flip the all-done state back.
     const news = deployNews(list, nowMs)
     await update($, rows, () => list)
-    await update($, stale, () => staleNote(file.polledMs, nowMs, mine.some(r => r.active), t))
-    const note = waiterNote(file.rows, sid, file.waiting, file.queued, t)
-    // With wakeSession this plugin is the waiter once cloud-pilot's take has answered: no wait needs to run. The note
-    // asks for one when take is missing (an old cloud-pilot) or never answered.
-    if (timer && settings.wakeSession && (await personHere($))) await wake($, sid, Boolean(note) && takeWorks === null, list, nowMs)
-    await update($, noWaiter, () => (settings.wakeSession && takeWorks ? '' : note))
+    const staleText = staleNote(file.polledMs, nowMs, mine.some(r => r.active), t)
+    await update($, stale, () => staleText)
+    waiterText = waiterNote(file.rows, sid, file.waiting, file.queued, t)
+    await update($, noWaiter, waiterShown)
     // The first of this band's repos whose last poll failed, said plainly (sign in, install gh, offline...).
     const failing = [...new Set(mine.filter(r => r.active).map(r => r.repo))].map(repo => file.errors?.[repo]).find(Boolean)
     // A GitHub poll failing here first; else this account set aside by cloud-pilot (its sessions cannot push).
@@ -205,18 +233,75 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
     if (settings.deployCheck) void checkDeploys($, list, nowMs)
     await update($, lastError, () => '')
     await update($, updatedAt, () => nowMs)
+    if (!timer) return
+    void keepWatch($, file.watches, nowMs)
+    if (!(await personHere($))) return
+    // Whatever the band lists: a dead hub also stops the repo's watch and other sessions' news.
+    if (staleNote(file.polledMs, nowMs, file.live, t) && nowMs - revivedMs >= REVIVE_MS) {
+      revivedMs = nowMs
+      void hub($, ['wait-take'], { sid: NOBODY })
+    }
+    if (settings.wakeSession) {
+      // Last and not awaited: a prompt handed over during a turn resolves only once that turn has ended.
+      void wake($, sid, Boolean(waiterText) && takeWorks === null, list, nowMs)
+        .then(() => update($, noWaiter, waiterShown)).catch(() => undefined)
+    }
   } catch (e) {
     // A half-written or unreadable file keeps the last good rows; /cloud shows the reason.
     await update($, lastError, () => (e as Error).message)
   }
 }
 
-let waking = false
+/** The session the values below belong to. */
+let sessionId = ''
+let startCwd = ''
+/** The last note about a missing wait. */
+let waiterText = ''
+/** With wakeSession this plugin is the waiter once cloud-pilot's take has answered: the note shows only when a take was
+ * tried and take is missing (an old cloud-pilot) or keeps failing. */
+const waiterShown = () => (settings.wakeSession && (takeWorks || !takeTried) ? '' : waiterText)
+/** How often a stopped hub is started again: by `wait-take`, which every cloud-pilot starts its hub with (`take` does
+ * not), asked as a session that has no queue, so it takes nobody's news. */
+const REVIVE_MS = 10 * 60_000
+const NOBODY = 'kit-cloud-start-hub'
+let revivedMs = 0
+
+/** Forgets what belongs to one session: the next refresh only seeds, so nothing old is announced or handed on. */
+function resetSession(): void {
+  previous = null
+  wasAllDone = null
+  takeWorks = null
+  takeTried = false
+  takeFails = 0
+  takeAfterMs = 0
+  ackOwed = ''
+  holdTakes = null
+  idleQueue = ''
+  pending = []
+  toldPending = false
+  lastQuestions = null
+  deploys.clear()
+  pendingSince.clear()
+  toldNotDeployed.clear()
+}
+
+/** The session whose wake is running; '' for none. */
+let waking = ''
 /** take --hold/--ack (kit-cloud-pilot 1.18.0): what was taken survives this session closing before Claude got it. */
 const HOLD_PILOT = '1.18.0'
 let holdTakes: boolean | null = null
 /** Whether cloud-pilot's `take` answers here: null until asked, false for an old cloud-pilot without it. */
 let takeWorks: boolean | null = null
+let takeTried = false
+/** Takes and acks failed in a row (a busy lock, a crash, a timeout), and when the next one may run. */
+let takeFails = 0
+let takeAfterMs = 0
+/** The session whose delivered news cloud-pilot has not confirmed yet: until it does, a take would bring them back. */
+let ackOwed = ''
+const RETRY_MAX_MS = 15 * 60_000
+/** When a cloud-pilot call that failed `fails` times in a row runs again: after 30 s, doubled up to 15 minutes. Half a
+ * tick less, so a timer a little early does not skip a whole tick. */
+const retryAt = (nowMs: number, fails: number) => nowMs + Math.min(REFRESH_MS * 2 ** (fails - 1), RETRY_MAX_MS) - REFRESH_MS / 2
 /** The queue file as it stood when take last found nothing of this session's (only watch-found events): skip it. */
 let idleQueue = ''
 /** Events taken but not yet handed to Claude (a refused prompt, or more than one message holds). */
@@ -228,17 +313,30 @@ let interactive = true
 let entrypoint = ''
 
 /**
- * Whether a person reads this session, so a wake reaches someone. The desktop app (and the IDE extensions) run Claude
- * Code as an SDK host: `isInteractive` is false there, yet a person is at the app's prompt, so they count as present. A plain
- * `claude -p` draws on no surface and is not the desktop app: never woken.
+ * Whether this session is drawn somewhere. The desktop app and the IDE extensions run Claude Code as an SDK host:
+ * `isInteractive` is false there, but a surface attaches. A `claude -p` has none, even with the app's environment inherited.
  */
-async function personHere($: EngineInterface): Promise<boolean> {
-  if (interactive || entrypoint === 'claude-desktop') return true
+async function drawn($: EngineInterface): Promise<boolean> {
+  if (interactive) return true
   try {
     return (await $.session.surfaces()).length > 0
   } catch {
-    return false
+    return entrypoint === 'claude-desktop' // a Claude Code without surfaces()
   }
+}
+
+/** Whether a wake reaches someone: a desktop app session counts also while the app shows another one. */
+const personHere = async ($: EngineInterface) => entrypoint === 'claude-desktop' || drawn($)
+
+/** Tells cloud-pilot that the news it holds for `sid` were delivered; false when it did not confirm (asked again later). */
+async function ack($: EngineInterface, sid: string, nowMs: number): Promise<boolean> {
+  ackOwed = sid
+  const r = await hub($, ['take', '--ack'], { sid })
+  if (ackOwed !== sid) return false // another session took over meanwhile
+  if (r.status === 'acked') { ackOwed = ''; takeFails = 0; return true }
+  takeFails += 1
+  takeAfterMs = retryAt(nowMs, takeFails)
+  return false
 }
 
 /**
@@ -246,33 +344,49 @@ async function personHere($: EngineInterface): Promise<boolean> {
  * a CI failure, silence, nothing pushed) as a prompt from this plugin, run once the session is idle. Without it Claude
  * hears of them only while a `cloud-pilot wait` runs, and that wait ends after each batch. The queue file is read
  * first, so an empty queue costs one small file read per refresh and no process. Events taken but not delivered are
- * kept and sent again on the next refresh.
+ * kept and sent again on the next refresh. A /clear or /resume meanwhile leaves them, unacked, to their own session.
  */
 async function wake($: EngineInterface, sid: string, probe: boolean, list: CloudRow[] = [], nowMs = 0): Promise<void> {
-  if (waking || !sid || takeWorks === false) return
-  waking = true
+  if (!sid || waking === sid || takeWorks === false) return
+  waking = sid
+  const switched = async () => (await $.session.id()) !== sid
   try {
     if (!pending.length) {
+      if (nowMs < takeAfterMs) return
+      if (ackOwed === sid && !(await ack($, sid, nowMs))) return
       const file = `${await hubDir($)}/queue/${queueFileName(sid)}`
       const text = (await $.fs.exists(file)) ? String(await $.fs.read(file)) : ''
       if (holdTakes === null) holdTakes = !olderThan((await pilotVersion($)) || '0.0.0', HOLD_PILOT)
       // A held take this session never acked (it closed or reloaded first) is asked for again.
       const held = holdTakes && (await $.fs.exists(file.replace(/\.json$/, '.held.json')))
       if (!probe && !held && (!queueHasEvents(text) || text === idleQueue)) return
-      const r = await hub($, holdTakes ? ['take', '--hold'] : ['take'])
+      const r = await hub($, holdTakes ? ['take', '--hold'] : ['take'], { sid })
+      takeTried = true
       if (r.missing) return
-      // Only a cloud-pilot without take turns the wake off; a timeout or a busy lock is tried again on the next tick.
-      if (r.ok === false && !pilotLacks(r)) return
-      takeWorks = r.status === 'events' || r.status === 'settling' || r.status === 'empty'
+      // Only a cloud-pilot without take turns the wake off; anything else unexpected is tried again.
+      if (pilotLacks(r, 'take')) { takeWorks = false; return }
+      if (r.status !== 'events' && r.status !== 'settling' && r.status !== 'empty') {
+        takeFails += 1
+        takeAfterMs = retryAt(nowMs, takeFails)
+        $.ui.log(`kit-cloud: take failed (${cleanText(String(r.message ?? r.status ?? ''), 200)}); trying again`, { to: 'debug' })
+        return
+      }
+      takeWorks = true
+      takeFails = 0
+      const fresh = r.status === 'events' && Array.isArray(r.events) ? await liveMergesDropped($, r.events, list, nowMs) : []
+      if (await switched()) return
       if (r.status === 'empty') idleQueue = text
-      if (r.status !== 'events' || !Array.isArray(r.events)) return
-      pending = r.events
+      if (r.status !== 'events') return
+      pending = fresh
       toldPending = false
-      pending = await liveMergesDropped($, pending, list, nowMs)
-      if (!pending.length) return
+      if (!pending.length) {
+        if (holdTakes) await ack($, sid, nowMs) // else the same merges come back every two minutes
+        return
+      }
     }
     const { text, rest } = wakeBatch(pending)
     const sent = await Promise.resolve($.prompt.submit({ text })).catch((err: unknown) => ({ drop: String(err) })) as { drop?: string } | undefined
+    if (await switched()) return
     if (sent && typeof sent.drop === 'string') {
       $.ui.log(`kit-cloud: cloud news not handed to Claude yet (${sent.drop}); trying again`, { to: 'debug' })
       if (!toldPending) {
@@ -283,11 +397,11 @@ async function wake($: EngineInterface, sid: string, probe: boolean, list: Cloud
       return
     }
     pending = rest
-    if (!pending.length && holdTakes) await hub($, ['take', '--ack'])
+    if (!pending.length && holdTakes) await ack($, sid, nowMs)
   } catch (err) {
     $.ui.log(`kit-cloud: wake failed: ${String(err)}`, { to: 'debug' })
   } finally {
-    waking = false
+    if (waking === sid) waking = ''
   }
 }
 
@@ -308,6 +422,8 @@ function tell($: EngineInterface, text: string): void {
 /** What the deployCheck command last said per merged session (deployKey), and when it was asked. */
 const deploys = new Map<string, { state: ReturnType<typeof deployResult>['state']; note: string; checkedMs: number; tries?: number }>()
 let checkingDeploys = false
+/** Why the deployCheck command could not start the last time it was run; '' when it ran. */
+let deployError = ''
 /** Whether every session was finished at the last refresh; null until the first one, which only seeds it. */
 let wasAllDone: boolean | null = null
 /** When each merged session was first seen not deployed, and the ones already told about. */
@@ -385,7 +501,9 @@ async function deployNow($: EngineInterface, r: CloudRow, nowMs: number): Promis
   try {
     const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd: r.repoRoot, timeoutMs: 60_000 })
     res = deployResult(run.exitCode, run.stdout)
+    deployError = ''
   } catch (err) {
+    deployError = cleanText(String((err as Error)?.message ?? err), 120)
     $.ui.log(`kit-cloud: deploy check did not run: ${String(err)}`, { to: 'debug' })
     res = { state: 'unknown', note: '' }
   }
@@ -451,7 +569,7 @@ async function gatherQuestions($: EngineInterface): Promise<{ list: PilotQuestio
   for (const pr of prs) {
     const r = await hub($, ['questions', '--repo', slug, '--pr', String(pr)])
     if (r.missing) return { ...none, text: t.installPilot }
-    if (pilotLacks(r)) return { ...none, text: t.pilotTooOld('questions') }
+    if (pilotLacks(r, 'questions')) return { ...none, text: t.pilotTooOld('questions') }
     if (r.status !== 'ok') { notes.push(t.questionsFailed(pr, cleanText(String(r.message ?? r.error ?? t.unknownError), 120))); continue }
     list.push(...parseQuestions(r, pr))
   }
@@ -475,7 +593,6 @@ async function claudeVersion($: EngineInterface): Promise<string> {
 /** The oldest Claude Code this plugin is meant for, and the first kit-cloud-pilot with nudge, questions and reply. */
 export const MIN_CLAUDE = '2.1.292'
 export const MIN_PILOT = '1.7.0'
-const LOCK_STALE_MS = 10 * 60_000
 
 /** One check per line of /cloud doctor. Reads files only (never their contents beyond JSON validity), changes nothing. */
 async function doctorChecks($: EngineInterface): Promise<Check[]> {
@@ -489,7 +606,7 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
     : { level: 'FAIL', name: 'kit-cloud-pilot', detail: d.pilotMissing, fix: d.pilotFix })
 
   // The hub's own checks. Problems it lists keep their own words.
-  const r = cli ? await hub($, ['doctor']) : null
+  const r = cli ? await hub($, ['doctor'], { timeoutMs: DOCTOR_MS }) : null
   const problems = r && r.ok !== true ? (Array.isArray(r.problems) ? (r.problems as unknown[]).map(String) : [String(r.message ?? t.doctorUnknown)]) : []
   const has = (re: RegExp) => problems.filter(p => re.test(p))
   const nodeBad = has(/node|spawn|ENOENT|did not run/i)
@@ -499,6 +616,9 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
   const rest = problems.filter(p => !nodeBad.includes(p) && !ghBad.includes(p))
   if (!r) {
     for (const name of ['node', 'gh', 'gh login']) out.push({ level: 'WARN', name, detail: d.notChecked, fix: d.pilotFix })
+  } else if (r.timedOut) {
+    out.push({ level: 'WARN', name: 'cloud-pilot', detail: d.hubSlow(DOCTOR_MS / 60_000), fix: d.slowFix })
+    for (const name of ['node', 'gh', 'gh login']) out.push({ level: 'WARN', name, detail: d.notChecked, fix: d.slowFix })
   } else if (r.ok === true) {
     out.push({ level: 'PASS', name: 'node', detail: d.node(version(r.node).trim() || '') .trim() })
     out.push({ level: 'PASS', name: 'gh', detail: d.ghFound(version(r.gh).trim()).trim() })
@@ -535,7 +655,7 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
       : { level: 'PASS', name: 'nudge', detail: pilotV ? d.nudgeOk(pilotV) : d.nudgeLater })
   }
 
-  // The hub's files: the state file must parse; lock files older than 10 minutes are named, never deleted.
+  // The hub's state file must parse.
   try {
     const file = `${dir}/state.json`
     if (!(await $.fs.exists(file))) out.push({ level: 'PASS', name: 'hub files', detail: d.stateNone })
@@ -545,16 +665,6 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
     }
   } catch {
     out.push({ level: 'FAIL', name: 'hub files', detail: d.stateBad, fix: d.stateFix })
-  }
-  try {
-    const entries = await $.fs.list(dir)
-    const now = await $.clock.now()
-    const old = (Array.isArray(entries) ? entries : []).filter(e => e.kind === 'file' && /\.lock$/i.test(String(e.name)) && now - Number(e.mtimeMs) > LOCK_STALE_MS).map(e => cleanText(e.name, 60))
-    out.push(old.length
-      ? { level: 'WARN', name: 'lock files', detail: d.lockStale(old.length, old.slice(0, 5).join(', ')), fix: d.lockFix }
-      : { level: 'PASS', name: 'lock files', detail: d.lockNone })
-  } catch {
-    out.push({ level: 'PASS', name: 'lock files', detail: d.lockNone })
   }
 
   // Settings that change what shows.
@@ -566,10 +676,13 @@ async function doctorChecks($: EngineInterface): Promise<Check[]> {
     : { level: 'WARN', name: 'notifications', detail: d.notifyOff, fix: d.notifyFix })
   if (settings.deployCheck) {
     // A bare command name is looked up on PATH when it runs: only a path is checked here.
-    const isPath = /[\\/]/.test(settings.deployCheck)
-    out.push(!isPath || (await $.fs.exists(settings.deployCheck))
-      ? { level: 'PASS', name: 'deploy check', detail: d.deployOn(settings.deployCheck) }
-      : { level: 'WARN', name: 'deploy check', detail: d.deployMissing(settings.deployCheck), fix: d.deployFix })
+    const check = settings.deployCheck
+    const found = await $.fs.exists(check)
+    const problem = found ? '' : /\s/.test(check) ? d.deployArgs(check) : /[\\/]/.test(check) ? d.deployMissing(check) : ''
+    const detail = problem || (deployError ? d.deployFailed(check, deployError) : '')
+    out.push(detail
+      ? { level: 'WARN', name: 'deploy check', detail, fix: d.deployFix }
+      : { level: 'PASS', name: 'deploy check', detail: d.deployOn(check) })
   }
   return out
 }
@@ -578,7 +691,8 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   const cmd = parseCommand(args, t)
   const nowEpoch = Math.floor((await $.clock.now()) / 1000)
   const warn = (s: string) => (s ? `\n⚠ ${s}.` : '')
-  const failed = (r: Record<string, unknown>) => t.pilotFailed(cleanText(String(r.message ?? t.unknownError), 200))
+  const failed = (r: Record<string, unknown>) => r.missing || r.timedOut ? String(r.message) : t.pilotFailed(cleanText(String(r.message ?? t.unknownError), 200))
+  if (['watch', 'unwatch', 'track', 'questions', 'reply'].includes(cmd.verb)) await rescope($)
   switch (cmd.verb) {
     case 'help':
       return (cmd.error ? `${cmd.error}\n\n` : '') + t.usage
@@ -592,8 +706,9 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         if (!id) return t.rowNotFound(Number(cmd.target))
       }
       // The text is one argv element after --text, never through a shell.
-      const r = await hub($, ['nudge', '--id', id, ...(cmd.text ? ['--text', flagValue(cmd.text.slice(0, MAX_TEXT))] : [])])
+      const r = await hub($, ['nudge', '--id', id, ...(cmd.text ? ['--text', flagValue(cmd.text.slice(0, MAX_TEXT))] : [])], { timeoutMs: SEND_MS })
       if (r.missing) return t.installPilot
+      if (r.timedOut) return t.nudgeSlow
       if (typeof r.sent === 'boolean') {
         if (r.sent) {
           const url = safeUrl(r.session_url)
@@ -604,7 +719,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
         }
         return t.nudgeNotSent(cleanText(String(r.reason ?? '').replace(/_+/g, ' '), 200) || t.unknownError)
       }
-      return pilotLacks(r) ? t.pilotTooOld('nudge') : failed(r)
+      return pilotLacks(r, 'nudge') ? t.pilotTooOld('nudge') : failed(r)
     }
     case 'questions': {
       if (needRepo()) return needRepo()
@@ -620,9 +735,10 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       const q = lastQuestions[cmd.n - 1]
       if (!q) return t.replyNoQuestion(cmd.n, lastQuestions.length)
       if (!q.id || !q.sha) return t.replyNotAnswerable(cmd.n)
-      const r = await hub($, ['answer', '--repo', slug, '--pr', String(q.pr), '--id', q.id, '--question-sha256', q.sha, '--answer', flagValue(cmd.text)])
+      const r = await hub($, ['answer', '--repo', slug, '--pr', String(q.pr), '--id', q.id, '--question-sha256', q.sha, '--answer', flagValue(cmd.text)], { timeoutMs: SEND_MS })
       if (r.missing) return t.installPilot
-      if (pilotLacks(r)) return t.pilotTooOld('reply')
+      if (r.timedOut) { lastQuestions = null; return t.replySlow }
+      if (pilotLacks(r, 'answer')) return t.pilotTooOld('reply')
       if (r.status === 'error' || r.status === 'usage') return t.replyFailed(cleanText(String(r.message ?? t.unknownError), 200))
       if (r.status !== 'posted') return t.replyUnknown
       lastQuestions = null // answered: the next list is read again
@@ -632,6 +748,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
       if (needRepo()) return needRepo()
       const r = await hub($, [cmd.verb, '--repo', slug])
       if (r.ok !== true) return failed(r)
+      unwatched = cmd.verb === 'unwatch'
       return cmd.verb === 'watch' ? t.watching(slug) : t.unwatched(slug, Number(r.stopped ?? 0))
     }
     case 'track': {
@@ -643,7 +760,7 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
     }
     case 'untrack': {
       const r = await hub($, ['untrack', '--id', cmd.id])
-      if (r.ok !== true) return t.untrackMissing(cmd.id)
+      if (r.ok !== true) return r.message ? failed(r) : t.untrackMissing(cmd.id)
       await refresh($)
       return t.untracked(cmd.id)
     }
@@ -665,16 +782,29 @@ async function runCommand($: EngineInterface, args: string): Promise<string> {
   }
 }
 
+/** Whether this session got the repo's watch, its failed tries in a row, when it may ask again, and whether the person stopped it here. */
+let watched = false
+let watchFails = 0
+let watchAfterMs = 0
+let unwatched = false
+const WATCH_AGAIN_MS = 10 * 60_000
+
 /**
- * Starts the repo's watch. kit-cloud-pilot writes install.json when it loads, so on the first session after an install
- * it may load after this plugin: then the CLI is not known yet, and one retry a few seconds later finds it.
+ * autoWatch: watches the repo once this session is drawn somewhere (never for a `claude -p`, whose end would leave the
+ * watch to nobody), tries again until cloud-pilot has taken it, and asks anew when its owner has gone: another session
+ * took the watch over and closed, or it was parked.
  */
-async function startWatch($: EngineInterface, repo: string): Promise<void> {
+async function keepWatch($: EngineInterface, watches: HubRow[], nowMs: number): Promise<void> {
   try {
-    const first = await hub($, ['watch', '--repo', repo])
-    if (!first.missing) return
-    await $.clock.sleep(5000)
-    await hub($, ['watch', '--repo', repo])
+    if (!settings.autoWatch || !slug || unwatched || nowMs < watchAfterMs) return
+    if (watched && !watchLost(watches, slug, scope?.account ?? '')) return
+    if (!(await drawn($))) return
+    watchAfterMs = nowMs + WATCH_AGAIN_MS // no second try while this one runs
+    const r = await hub($, ['watch', '--repo', slug])
+    watched = r.ok === true
+    watchFails = watched || r.missing ? 0 : watchFails + 1
+    // Missing: kit-cloud-pilot may load after this plugin on the first session after an install. Looking costs no process.
+    if (!watched) watchAfterMs = r.missing ? 0 : retryAt(nowMs, watchFails)
   } catch (err) {
     $.ui.log(`kit-cloud: watch not started: ${String(err)}`, { to: 'debug' })
   }
@@ -685,18 +815,15 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     try {
-      previous = null // the first refresh below only seeds it: a reload never replays old events
+      resetSession() // a reload never replays old events
+      sessionId = ''
+      watched = false
+      watchFails = 0
+      watchAfterMs = 0
+      unwatched = false
+      startCwd = e.cwd
       interactive = (e as { isInteractive?: boolean }).isInteractive !== false
       entrypoint = clean(await $.env.get('CLAUDE_CODE_ENTRYPOINT'))
-      takeWorks = null
-      holdTakes = null
-      idleQueue = ''
-      lastQuestions = null
-      pending = [] // a new session (or /clear): what the last one could not hand over was its own
-      deploys.clear()
-      wasAllDone = null
-      pendingSince.clear()
-      toldNotDeployed.clear()
       t = await pickLanguage($)
       await $.command.register({ name: 'cloud', description: t.commandDescription, argumentHint: '[all | track <url> [branch] | untrack <id> | nudge <n|id> [text] | questions | reply <n> <text> | watch | unwatch | doctor | help]' })
       scope = await findScope($, e.cwd)
@@ -704,7 +831,7 @@ export const register: Register = (on, options) => {
       $.clock.every(REFRESH_MS, () => { refresh($, true).catch(() => undefined) })
       // Watching asks GitHub through gh; a missing node or gh only means no watch (see /cloud doctor). Not awaited:
       // a slow node or disk never holds the session's start.
-      if (settings.autoWatch && slug) void startWatch($, slug)
+      void keepWatch($, [], await $.clock.now())
     } catch (err) {
       await update($, lastError, () => (err as Error).message)
     }
@@ -807,6 +934,7 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
   const { Box, Button, Link, Text } = $.ui.resolve(e)
   if (list.length === 0) {
     const quiet = (await read($, ghProblem)) || (await read($, noWaiter))
+    const none = settings.scope === 'session' ? t.noneHere : t.noSessions
     const cols = Number(e.props.bodyColumns) || 100
     const noteLine = quiet ? `  ⚠ ${quiet}` : ''
     const noteRows = quiet ? wrappedRows(`${noteLine} `, cols) : 0
@@ -815,7 +943,7 @@ async function ownBand($: EngineInterface, e: any, next: (x: any) => Promise<any
         <Box flexDirection="column">
           <Box key="cloud-empty">
             <Text color="claude" bold>{t.bandName}</Text>
-            <Text color="subtle">{`  ${fit(t.noSessions, Math.max(8, cols - [...t.bandName].length - 3)).trimEnd()}`}</Text>
+            <Text color="subtle">{`  ${fit(none, Math.max(8, cols - [...t.bandName].length - 3)).trimEnd()}`}</Text>
           </Box>
           {quiet ? <Text key="note" color="warning" wrap="wrap">{noteLine}</Text> : null}
         </Box>

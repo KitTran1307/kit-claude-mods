@@ -78,6 +78,7 @@ const en = {
   paneTitle: 'Turn Card',
   paneSession: 'This session',
   paneSessionNone: 'No files changed in this session yet.',
+  paneSessionReading: 'Reading the changes...',
   paneUnpushed: 'Commits not pushed',
   paneNoTurn: 'No turn has finished in this session yet. The card appears here when one does.',
   paneSteps: 'What happened',
@@ -100,6 +101,7 @@ const en = {
   textUnpushedFooter: 'Press "Push now" in the card, or ask Claude to push.',
   changesHeader: 'Changes in this session:',
   noRepo: 'This folder is not in a repository, so changes cannot be listed.',
+  changesUnread: 'The changes in this repository could not be read this time.',
   paneOpened: 'Opened the Turn Card pane.',
   paneFailed: 'Could not open the pane here.',
 
@@ -194,6 +196,7 @@ const vi: Strings = {
   paneTitle: 'Thẻ tổng kết',
   paneSession: 'Phiên này',
   paneSessionNone: 'Phiên này chưa sửa file nào.',
+  paneSessionReading: 'Đang đọc các thay đổi...',
   paneUnpushed: 'Commit chưa push',
   paneNoTurn: 'Phiên này chưa có lượt nào kết thúc. Thẻ sẽ hiện ở đây khi có.',
   paneSteps: 'Diễn biến',
@@ -214,6 +217,7 @@ const vi: Strings = {
   textUnpushedFooter: 'Bấm "Push ngay" trên thẻ, hoặc nhờ Claude push.',
   changesHeader: 'Thay đổi trong phiên này:',
   noRepo: 'Thư mục này không nằm trong kho mã, nên không liệt kê được thay đổi.',
+  changesUnread: 'Lần này không đọc được các thay đổi trong kho mã.',
   paneOpened: 'Đã mở khung Thẻ tổng kết.',
   paneFailed: 'Không mở được khung ở đây.',
 

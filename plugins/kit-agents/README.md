@@ -35,9 +35,10 @@ Install: `/plugin install kit-agents --marketplace KitTran1307/kit-claude-mods` 
 - **Everywhere else** (a narrow terminal, the desktop app, VS Code, mobile): a band above the prompt. When the pane is
   drawn the band steps aside, so nothing shows twice.
 
-The board sizes itself to the rows it is given and never scrolls: the most urgent subagents (the ones waiting,
+The board sizes itself to the rows Claude Code reports for it: the most urgent subagents (the ones waiting,
 then the longest running) are whole cards, the next ones shrink to one line each, and the rest are counted on a
-"+N more" line. With almost no room it is one line with the count. It stacks with other plugins' bands.
+"+N more" line. With almost no room it is one line with the count. Bands of other plugins stack with it, and Claude Code
+scrolls the band when all of them together are too tall.
 
 ## The /board command
 

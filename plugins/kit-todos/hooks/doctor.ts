@@ -5,7 +5,7 @@ export type Level = 'PASS' | 'WARN' | 'FAIL'
 export type Line = { level: Level; name: string; detail: string; fix?: string }
 
 /** The oldest Claude Code this plugin is meant for (hooks modules, plugin installs from a marketplace). */
-export const MIN_CLAUDE_CODE = '2.1.275'
+export const MIN_CLAUDE_CODE = '2.1.287'
 
 /** The first `major.minor.patch` in a text ("2.1.331 (Claude Code)", "2.1.280-dev.2026..."), or null. */
 export function parseVersion(text: unknown): [number, number, number] | null {

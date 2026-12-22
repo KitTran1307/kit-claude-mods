@@ -1,7 +1,7 @@
 // Pure functions of the Turn Card: options, formatting, parsers, the file-change maths, the timeline and the layout
 // plan. No engine calls, so every one is unit-tested without an engine.
 
-import type { Commit, FileChange, Step, Summary, TestRun, Unpushed } from '../types'
+import type { Commit, FileChange, Snapshot, Step, Summary, TestRun, Unpushed } from '../types'
 import type { Strings } from './i18n'
 
 export type Style = 'card' | 'timeline'
@@ -81,6 +81,27 @@ export function shortPath(path: string, max: number): string {
   return `…${[...name].slice(-Math.max(1, max - 1)).join('')}`
 }
 
+/**
+ * Markdown as plain words: links become their text, * and _ go only where Markdown would read them as emphasis, and what stands
+ * in a code span stays as it is (it is set aside first, so emphasis around it is still found).
+ */
+export function plainText(line: string): string {
+  const spans: string[] = []
+  let text = line.replace(/\u0000/g, '').replace(/`([^`]*)`/g, (_, code: string) => { spans.push(code); return '\u0000' })
+  const link = /(?<!\w)!?\[([^\]]+)\]\([^()\s]+(?:\([^()\s]*\)[^()\s]*)*\)/g
+  // Twice: an image that is a link, emphasis inside emphasis.
+  text = text.replace(link, '$1').replace(link, '$1')
+  for (const marks of [
+    // Bold may end inside a word ("**Bold**s"), but not at a comma or a bracket ("f(**a,**b)").
+    /(?<![\w*])(\*{2,3})(?![\s*])(.+?)(?<![\s*])\1(?:(?!\w)|(?<=[\p{L}\p{N}:.!?\u0000]\*+))(?!\*)/gu,
+    /(?<![\w*])(\*)(?![\s*])(.+?)(?<![\s*])\1(?!\w|\*|\.\w)/g,
+    /(?<![\p{L}\p{N}_])(_{1,3})(?![\s_])(.+?)(?<![\s_])\1(?![\p{L}\p{N}_]|\.[\p{L}\p{N}_])/gu,
+  ]) {
+    text = text.replace(marks, '$2').replace(marks, '$2')
+  }
+  return text.replace(/\u0000/g, () => spans.shift() ?? '')
+}
+
 /** First useful line of Claude's answer: markdown marks and list bullets are dropped, the line is cut at max. */
 export function firstLine(answer: string, max = 140): string {
   let inFence = false
@@ -88,7 +109,7 @@ export function firstLine(answer: string, max = 140): string {
     let line = raw.trim()
     if (line.startsWith('```')) { inFence = !inFence; continue }
     if (inFence || !line || /^(---+$|\|)/.test(line)) continue
-    line = line.replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '').replace(/[*_]{1,3}([^*_]+)[*_]{1,3}/g, '$1').replace(/`([^`]*)`/g, '$1').trim()
+    line = plainText(line.slice(0, 2_000).replace(/^(#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/, '')).trim()
     if (line) return shortText(line, max)
   }
   return ''
@@ -122,47 +143,93 @@ export function formatElapsed(ms: number, t: Strings): string {
 
 // --- test output --------------------------------------------------------------------------------------------
 
-const num = (m: RegExpExecArray | null) => (m ? Number(m[1]) : 0)
-const sum = (ms: RegExpMatchArray[], i: number) => ms.reduce((n, m) => n + Number(m[i] ?? 0), 0)
+/** A command that prints or searches a file, at the start of a part of a command line (after a pipe it only filters). */
+const REPRINT_COMMAND = /^[\s({]*(?:(?:then|do|else)\s+)?(?:cat|type|head|tail|grep|egrep|rg|less|more|sed|awk|gc|get-content|sls|select-string)(?![-\w])/i
 
-/** Reads the counts a test runner printed (node --test, Jest, Vitest, pytest, cargo test, go test); null when none is recognised. */
-export function parseTestOutput(raw: string): TestRun | null {
+/** The parts of a command line, run one after the other. Inside quotes a separator separates nothing. */
+const commandParts = (command: string): string[] =>
+  command.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (_, a?: string, b?: string) => (a ?? b ?? '').replace(/[\s;&|<>()]/g, '_')).split(/&&|\|\||;|\r?\n/).filter(p => p.trim() !== '')
+
+const nameOf = (path: string) => path.replace(/^.*[\\/]/, '')
+
+/**
+ * How many times a command line may print a test summary again: when it prints a file that an earlier part of it wrote, once for
+ * each time ("npm test | tee out.log; tail -5 out.log" once). Output that went to the file only is not printed again by the first.
+ */
+export function reprintsIn(command: string): number {
+  /** The files written so far, and whether what went into them was printed too. */
+  const written = new Map<string, boolean>()
+  let n = 0
+  for (const part of commandParts(command)) {
+    const file = REPRINT_COMMAND.test(part) ? part.split(/[\s<>()]+/).map(nameOf).find(w => written.has(w)) : undefined
+    if (file !== undefined) {
+      if (written.get(file)) n += 1
+      written.set(file, true)
+    }
+    for (const m of part.matchAll(/(\btee(?:-object)?(?:\s+-\S+)*\s+|>\s*)([^\s<>()|&]+)/gi)) written.set(nameOf(m[2] ?? ''), !m[1]!.startsWith('>'))
+  }
+  return n
+}
+
+/** The summaries without the ones at the end that only repeat earlier ones, in their order; done at most times times. */
+function withoutRepeats<T>(all: T[], times: number, isSame: (again: T, first: T) => boolean): T[] {
+  let list = all
+  for (let t = 0; t < times; t += 1) {
+    let cut = Math.ceil(list.length / 2)
+    for (; cut < list.length; cut += 1) {
+      let at = cut
+      for (const first of list.slice(0, cut)) if (at < list.length && isSame(list[at]!, first)) at += 1
+      if (at === list.length) break
+    }
+    if (cut >= list.length) break
+    list = list.slice(0, cut)
+  }
+  return list
+}
+
+/**
+ * Reads the counts test runners printed (node --test, Jest, Vitest, pytest, cargo test, go test); null when none is recognised.
+ * One command can run several suites: a runner's summaries add up, and of several runners the first one with a failure is told.
+ * reprints: how many times the command may have printed the same summaries again (see reprintsIn).
+ */
+export function parseTestOutput(raw: string, reprints = 0): TestRun | null {
   const text = stripAnsi(String(raw ?? ''))
   if (!text) return null
-  // cargo test: one "test result:" line per binary; they add up.
-  const cargo = [...text.matchAll(/test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored/g)]
-  if (cargo.length) return { runner: 'cargo', passed: sum(cargo, 1), failed: sum(cargo, 2), skipped: sum(cargo, 3) }
-  // node --test: "ℹ pass 12 / ℹ fail 0" (spec reporter) or "# pass 12" (TAP).
-  const nodePass = /^(?:ℹ|#)\s+pass\s+(\d+)\s*$/m.exec(text)
-  const nodeFail = /^(?:ℹ|#)\s+fail\s+(\d+)\s*$/m.exec(text)
-  if (nodePass && nodeFail) {
-    return { runner: 'node', passed: num(nodePass), failed: num(nodeFail), skipped: num(/^(?:ℹ|#)\s+skipped\s+(\d+)\s*$/m.exec(text)) }
+  /** The whole matches of a runner's summary lines, repeats left out. */
+  const all = (re: RegExp) => withoutRepeats([...text.matchAll(re)].map(m => m[0].trim()), reprints, (a, b) => a === b)
+  const total = (lines: string[], re: RegExp) => lines.reduce((n, l) => n + [...l.matchAll(re)].reduce((k, m) => k + Number(m[1]), 0), 0)
+  const runs: TestRun[] = []
+  const counted = (runner: TestRun['runner'], lines: string[], failed: RegExp, skipped: RegExp) => {
+    if (lines.length) runs.push({ runner, passed: total(lines, /(\d+) passed/g), failed: total(lines, failed), skipped: total(lines, skipped) })
   }
+  // cargo test: one "test result:" line per binary.
+  counted('cargo', all(/test result: (?:ok|FAILED)\. \d+ passed; \d+ failed; \d+ ignored.*/g), /(\d+) failed/g, /(\d+) ignored/g)
+  // node --test: "ℹ pass 12 / ℹ fail 0" (spec reporter) or "# pass 12" (TAP), in a block that ends with the run's time.
+  const blocks: Map<string, string>[] = []
+  for (const m of text.matchAll(/^(?:ℹ|#)[ \t]+(tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)[ \t]+([\d.]+)\s*$/gm)) {
+    const [, name = '', value = ''] = m
+    if (!blocks.length || blocks[blocks.length - 1]!.has(name)) blocks.push(new Map())
+    blocks[blocks.length - 1]!.set(name, value)
+  }
+  const node = withoutRepeats(blocks, reprints, (again, first) => [...again].every(([name, value]) => first.get(name) === value))
+  if (node.some(b => b.has('pass')) && node.some(b => b.has('fail'))) {
+    const count = (name: string) => node.reduce((n, b) => n + Number(b.get(name) ?? 0), 0)
+    runs.push({ runner: 'node', passed: count('pass'), failed: count('fail'), skipped: count('skipped') })
+  }
+  const summaries = (re: RegExp) => all(re).filter(l => /passed|failed/.test(l))
   // Jest: "Tests:       1 failed, 11 passed, 12 total"; Vitest: " Tests  1 failed | 11 passed (12)".
-  const jest = /^\s*Tests:\s+(.+)$/m.exec(text)
-  const vitest = /^\s*Tests\s+(\d.*\(\d+\).*)$/m.exec(text)
-  const line = jest?.[1] ?? vitest?.[1]
-  if (line && /(passed|failed)/.test(line)) {
-    return {
-      runner: jest ? 'jest' : 'vitest',
-      passed: num(/(\d+) passed/.exec(line)), failed: num(/(\d+) failed/.exec(line)), skipped: num(/(\d+) (?:skipped|todo)/.exec(line)),
-    }
-  }
+  counted('jest', summaries(/^[ \t]*Tests:[ \t]+.+$/gm), /(\d+) failed/g, /(\d+) (?:skipped|todo)/g)
+  counted('vitest', summaries(/^[ \t]*Tests[ \t]+\d.*\(\d+\).*$/gm), /(\d+) failed/g, /(\d+) (?:skipped|todo)/g)
   // pytest: "=== 1 failed, 11 passed, 2 skipped in 0.5s ===" or "12 passed in 0.31s".
-  const py = /^[= ]*((?:\d+ (?:passed|failed|skipped|xfailed|xpassed|errors?|warnings?|deselected)(?:, | and )?)+)\s+in\s+[\d.]+s/m.exec(text)
-  if (py) {
-    const s = py[1] ?? ''
-    return { runner: 'pytest', passed: num(/(\d+) passed/.exec(s)), failed: num(/(\d+) failed/.exec(s)) + num(/(\d+) errors?/.exec(s)), skipped: num(/(\d+) skipped/.exec(s)) }
-  }
+  counted('pytest', all(/^[= ]*(?:\d+ (?:passed|failed|skipped|xfailed|xpassed|errors?|warnings?|deselected)(?:, | and )?)+\s+in\s+[\d.]+s/gm),
+    /(\d+) (?:failed|errors?)/g, /(\d+) skipped/g)
   // go test: -v prints one "--- PASS/FAIL/SKIP" per test; without it the lines are per package.
-  const goPass = [...text.matchAll(/^\s*--- PASS: /gm)].length
-  const goFail = [...text.matchAll(/^\s*--- FAIL: /gm)].length
-  const goSkip = [...text.matchAll(/^\s*--- SKIP: /gm)].length
-  if (goPass + goFail + goSkip > 0) return { runner: 'go', passed: goPass, failed: goFail, skipped: goSkip }
-  const pkgOk = [...text.matchAll(/^ok\s+\S+\s+(?:[\d.]+s|\(cached\))/gm)].length
-  const pkgFail = [...text.matchAll(/^FAIL\s+\S+\s+(?:[\d.]+s|\[build failed\]|\[setup failed\])/gm)].length
-  if (pkgOk + pkgFail > 0) return { runner: 'go', passed: pkgOk, failed: pkgFail, skipped: 0, unit: 'packages' }
-  return null
+  const goTests = all(/^[ \t]*--- (?:PASS|FAIL|SKIP): .*/gm)
+  const goPackages = all(/^(?:ok\s+\S+\s+(?:[\d.]+s|\(cached\))|FAIL\s+\S+\s+(?:[\d.]+s|\[build failed\]|\[setup failed\]))/gm)
+  const starting = (lines: string[], word: string) => lines.filter(l => l.startsWith(word)).length
+  if (goTests.length) runs.push({ runner: 'go', passed: starting(goTests, '--- PASS'), failed: starting(goTests, '--- FAIL'), skipped: starting(goTests, '--- SKIP') })
+  else if (goPackages.length) runs.push({ runner: 'go', passed: starting(goPackages, 'ok'), failed: starting(goPackages, 'FAIL'), skipped: 0, unit: 'packages' })
+  return runs.find(r => r.failed > 0) ?? runs[0] ?? null
 }
 
 // --- git output ---------------------------------------------------------------------------------------------
@@ -187,6 +254,10 @@ export function parseNumstat(text: string): FileChange[] {
   return out
 }
 
+/** "git ls-files --others": one path a line. */
+export const untrackedFiles = (text: string): FileChange[] =>
+  text.split(/\r?\n/).filter(Boolean).map(path => ({ path, added: 0, removed: 0, isNew: true }))
+
 /** "hash<TAB>subject" lines of git log. */
 export function parseCommits(text: string): Commit[] {
   const out: Commit[] = []
@@ -195,6 +266,119 @@ export function parseCommits(text: string): Commit[] {
     if (m) out.push({ hash: m[1] ?? '', subject: shortText(m[2] ?? '', 120) })
   }
   return out
+}
+
+/** A commit made in the time looked at, and what it is compared with. isDoubtful: HEAD was moved off it later, so it may be gone. */
+export type Made = { hash: string; base: string; isMerge: boolean; isDoubtful: boolean }
+export type Parents = Map<string, string[]>
+/** What HEAD's reflog tells: the commits made (oldest first), where HEAD is, and the parents of every commit it names. */
+export type OwnCommits = { made: Made[]; head: string | null; parents: Parents }
+
+/** The git log format ownCommits reads: hash, parents, author time, "HEAD@{seconds}" and what moved HEAD, between tabs. */
+export const REFLOG_FORMAT = '%H%x09%P%x09%at%x09%gd%x09%gs'
+/** The same lines made from the history itself, for a repository that keeps no reflog. */
+export const HISTORY_FORMAT = '%H%x09%P%x09%at%x09HEAD@{%ct}%x09commit: %s'
+
+/** A rebase's entry, from "git rebase" or "git pull --rebase": "rebase (pick): subject". */
+const REBASE = /^(?:rebase|pull)\b.*?\((start|pick|reword|edit|squash|fixup|merge|continue|finish|abort)\)(?::|$)/
+
+/** Git's empty tree, what a first commit is compared with (the id depends on the repository's hash). */
+export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+const emptyTree = (hash: string) => (hash.length > 40 ? '6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321' : EMPTY_TREE)
+
+/** A commit and its ancestors, as far as the parents are known. */
+function historyOf(hash: string, parents: Parents): Set<string> {
+  const seen = new Set([hash])
+  for (const h of seen) for (const p of parents.get(h) ?? []) seen.add(p)
+  return seen
+}
+
+/**
+ * The commits made since a time (epoch ms), from HEAD's reflog (REFLOG_FORMAT, newest first). A pull, a switch or a merge moves
+ * HEAD too, but its commits were made elsewhere, so only the entries that make a commit count. An amend or a rebase replaces the
+ * commits it rewrites. rev: what HEAD was at that time; it finds the start even when commits carry another date.
+ */
+export function ownCommits(reflog: string, since: number, rev: string | null): OwnCommits {
+  const rows = [...String(reflog ?? '').matchAll(/^([0-9a-f]{40,64})\t([0-9a-f ]*)\t(\d*)\t[^\t\n]*@\{(\d+)\}\t(.*)$/gm)]
+    .map(m => ({ hash: m[1] ?? '', parents: (m[2] ?? '').split(' ').filter(Boolean), authored: Number(m[3]), at: Number(m[4]), what: m[5] ?? '', subject: (m[5] ?? '').replace(/^.*?: /, '') }))
+  const parents: Parents = new Map(rows.map(r => [r.hash, r.parents]))
+  const start = Math.floor(since / 1000)
+  let end = rev ? rows.findIndex(r => r.hash === rev && r.at <= start) : -1
+  if (end < 0) end = rows.findIndex(r => r.at < start)
+
+  type Known = Omit<Made, 'isDoubtful'> & { authored: number; subject: string; state: 'here' | 'left' | 'replaced'; absorbs?: Known[] }
+  const known: Known[] = []
+  /** The rebase in progress: the commits known before it, those it took off the branch, and those it made again. */
+  let rebase: { before: Known[]; left: Known[]; again: Known[] } | null = null
+  for (let i = (end < 0 ? rows.length : end) - 1; i >= 0; i -= 1) {
+    const { hash, parents: ups, authored, what, subject } = rows[i]!
+    const prev = rows[i + 1]?.hash
+    const step = REBASE.exec(what)?.[1]
+    const history = historyOf(hash, parents)
+    if (prev && (step === 'start' || step === 'abort' || /^(?:reset:|am --abort)/.test(what))) {
+      const was = historyOf(prev, parents)
+      const left = known.filter(c => c.state === 'here' && was.has(c.hash) && !history.has(c.hash))
+      for (const c of left) c.state = 'left'
+      if (step === 'start') rebase = { before: [...known], left, again: [] }
+    }
+    if (step === 'abort') for (const c of rebase?.again ?? []) c.state = 'here'
+    if (step === 'finish' || step === 'abort') rebase = null
+
+    const isCommit = /^(?:commit(?: \([\w-]+\))?|cherry-pick|revert|am):/.test(what)
+    const isStep = !!step && !['start', 'finish', 'abort'].includes(step)
+    if ((isCommit || isStep) && !known.some(c => c.hash === hash)) {
+      const isRewrite = !!prev && (what.startsWith('commit (amend)') || (isStep && !ups.includes(prev) && (ups.length > 0 || /squash|fixup/.test(step ?? ''))))
+      const add = (base: string, isMerge: boolean, absorbs?: Known[]) => known.push({ hash, base, isMerge, authored, subject, state: 'here', ...(absorbs ? { absorbs } : {}) })
+      if (isRewrite) {
+        const target = known.find(c => c.hash === prev)
+        if (target) {
+          target.state = 'replaced'
+          add(target.base, target.isMerge, target.absorbs)
+        } else if (isCommit) add(prev, false)
+        // An older commit that took others in: the turn's work only when one of the turn's commits went into it.
+        else if (rebase && /squash|fixup|continue/.test(step ?? '')) add(prev, false, rebase.left)
+      } else {
+        // The commit a rebase makes again: the author's time stays, the subject too unless it is reworded; one committed by hand has a new time.
+        const sources: Known[] = rebase ? [...rebase.left, ...rebase.before].filter(c => !rebase?.again.includes(c)) : []
+        const source = sources.find(c => c.subject === subject && (isCommit || c.authored === authored))
+          ?? (isCommit || step === 'pick' ? undefined : sources.find(c => c.authored === authored))
+        if (source) { source.state = 'replaced'; rebase?.again.push(source) }
+        if (source || (isCommit && (!rebase || authored >= start))) add(ups[0] ?? emptyTree(hash), ups.length > 1)
+      }
+    }
+    for (const c of known) if (history.has(c.hash)) c.state = 'here'
+  }
+  const made = known.filter(c => c.state !== 'replaced' && (!c.absorbs || c.absorbs.some(a => a.state === 'left')))
+  return { made: made.map(c => ({ hash: c.hash, base: c.base, isMerge: c.isMerge, isDoubtful: c.state === 'left' })), head: rows[0]?.hash ?? null, parents }
+}
+
+/** Whether every one of the commits is known to be in HEAD's history from the reflog alone. */
+export const areAllInHead = (made: Made[], own: OwnCommits): boolean => {
+  const history = historyOf(own.head ?? '', own.parents)
+  return made.every(c => history.has(c.hash))
+}
+
+export type Span = { from: string; to: string }
+
+/** The revision spans that hold the commits, one list for each line of history: HEAD's first, then those that are not in it (elsewhere), newest first. */
+export function linesOf(made: Made[], elsewhere: Set<string>, parents: Parents): Span[][] {
+  const lines = [made.filter(c => !elsewhere.has(c.hash))]
+  let rest = made.filter(c => elsewhere.has(c.hash))
+  while (rest.length) {
+    const history = historyOf(rest[rest.length - 1]!.hash, parents)
+    lines.push(rest.filter(c => history.has(c.hash)))
+    rest = rest.filter(c => !history.has(c.hash))
+  }
+  return lines.map(line => {
+    const spans: Span[] = []
+    for (const c of line) {
+      if (c.isMerge) continue // its difference is the other branch's work
+      const span = spans.find(s => s.to === c.base)
+      if (span) span.to = c.hash
+      else spans.push({ from: c.base, to: c.hash })
+    }
+    return spans
+  })
 }
 
 export const parseCount = (text: string): number | null => {
@@ -208,10 +392,8 @@ export const unpushedOf = (count: number, upstream: string | null, commits: Comm
 
 // --- changes ------------------------------------------------------------------------------------------------
 
-export type Baseline = { [path: string]: { a: number; r: number } }
-
 /** Files changed since a baseline: a file whose numbers did not move since then was changed before and is left out. */
-export function deltaFiles(end: FileChange[], base: Baseline): FileChange[] {
+export function deltaFiles(end: FileChange[], base: Snapshot['files']): FileChange[] {
   const out: FileChange[] = []
   for (const f of end) {
     const b = base[f.path]
@@ -222,6 +404,52 @@ export function deltaFiles(end: FileChange[], base: Baseline): FileChange[] {
     out.push(added || removed ? { ...f, added, removed } : f)
   }
   return out
+}
+
+/** One list of several: a file in more than one has its numbers added up. */
+export function joinFiles(...lists: FileChange[][]): FileChange[] {
+  const byPath = new Map<string, FileChange>()
+  for (const f of lists.flat()) {
+    const known = byPath.get(f.path)
+    byPath.set(f.path, known ? { ...known, ...f, added: known.added + f.added, removed: known.removed + f.removed } : f)
+  }
+  return [...byPath.values()]
+}
+
+/**
+ * One list of several, where a file in more than one keeps its first numbers: the same change is often on two branches (a squash
+ * merge, a cherry-pick).
+ */
+export function firstOfEach(...lists: FileChange[][]): FileChange[] {
+  const byPath = new Map<string, FileChange>()
+  for (const f of lists.flat()) if (!byPath.has(f.path)) byPath.set(f.path, f)
+  return [...byPath.values()]
+}
+
+const slashes = (p: string) => p.replace(/\\/g, '/')
+const isWindowsPath = (p: string) => /^[a-z]:\//i.test(slashes(p))
+
+/** The entry of a repository's list that an absolute path names; undefined when it has none, null when the path is not under the root. */
+function entryOf(files: FileChange[], path: string, root: string | null): FileChange | undefined | null {
+  if (!root) return null
+  // Windows paths differ in case only by spelling (C: or c:).
+  const same = (a: string, b: string) => (isWindowsPath(root) ? a.toLowerCase() === b.toLowerCase() : a === b)
+  const file = slashes(path)
+  const top = `${slashes(root).replace(/\/+$/, '')}/`
+  if (!same(file.slice(0, top.length), top)) return null
+  return files.find(f => same(f.path, file.slice(top.length)))
+}
+
+/**
+ * Adds the files Claude edited again that the numbers do not show: git counts no lines of a file it does not know yet, and a
+ * rewrite can leave the counts as they were. Only files still in the full list (all) count: an edit taken back is no change.
+ */
+export function addEditedAgain(delta: FileChange[], all: FileChange[], edited: FileChange[], root: string | null): FileChange[] {
+  const again = edited.flatMap(e => {
+    const f = entryOf(all, e.path, root)
+    return f && !delta.some(d => d.path === f.path) ? [{ ...f, added: e.added, removed: e.removed }] : []
+  })
+  return [...delta, ...again]
 }
 
 export function totals(files: FileChange[]): { n: number; added: number; removed: number } {
@@ -272,8 +500,15 @@ const HELPER_TOOLS = new Set(['Agent', 'Task'])
 const WEB_TOOLS = new Set(['WebFetch', 'WebSearch'])
 /** In a script (Code Mode's REPL and the like): a shell call that only prints a file, or a file read. */
 const ECHO_SCRIPT = /\$`\s*(?:cat|grep|rg|type|head|tail|less|more|echo|sed)\b|\b(?:readFile|readFileSync|Read)\s*\(/
-const COMMIT_COMMAND = /\bgit\s+(?:-[-\w=./]+\s+)*commit\b/
-const ECHO_COMMAND = /^\s*(?:cat|grep|rg|type|head|tail|less|more|echo|sed)\b/
+const COMMIT_COMMAND = /\bgit\s+(?:-[cC]\s+(?:"[^"]*"|'[^']*'|\S+)\s+|-[-\w=./]+\s+)*commit\b/
+/** A part of a command line that runs no tests: it prints or searches text, changes folder or is git. */
+const QUIET_COMMAND = /^\s*(?:cat|grep|rg|type|head|tail|less|more|echo|sed|ls|pwd|wc|true|cd|git)(?![-\w])/
+
+/** Whether nothing in a command line can be a test run. */
+const runsNoTests = (command: string): boolean => {
+  const parts = commandParts(command)
+  return parts.length > 0 && parts.every(p => QUIET_COMMAND.test(p))
+}
 
 /** The commit message in git's own answer to a commit: "[main abc1234] Fix rounding". */
 export function commitSubject(output: string): string | null {
@@ -307,8 +542,9 @@ export type StepInput = {
 /**
  * The timeline: what the main conversation did this turn, in order. Edits of one file are one step; runs of reads,
  * commands, helpers, web lookups and other actions are one step each. A call whose time was not seen gets an even share of the turn.
+ * A very long turn keeps its start and its newest steps (dropped: how many went), because the last tests and commits tell how it ended.
  */
-export function buildSteps(input: StepInput): { steps: Step[]; tests: TestRun | null; testRuns: number; editedFiles: FileChange[] } {
+export function buildSteps(input: StepInput): { steps: Step[]; dropped: number; tests: TestRun | null; testRuns: number; editedFiles: FileChange[] } {
   const uses = input.messages.flatMap(m => (m.role === 'assistant' ? m.toolUses : []))
   const span = Math.max(0, input.endedAt - input.startedAt)
   const steps: Step[] = [{ at: input.startedAt, kind: 'start', text: input.asked }]
@@ -348,42 +584,48 @@ export function buildSteps(input: StepInput): { steps: Step[]; tests: TestRun | 
       // may still hold test counts or a commit, and what is not one of those is counted as a command or an other action.
       const command = commandOf(use)
       const out = outputOf(use)
-      const isCommit = COMMIT_COMMAND.test(command)
-      const echoes = ECHO_COMMAND.test(command) || (!SHELL_TOOLS.has(use.tool) && ECHO_SCRIPT.test(command))
-      const run = isCommit || echoes ? null : parseTestOutput(out)
+      const isQuiet = runsNoTests(command) || (!SHELL_TOOLS.has(use.tool) && ECHO_SCRIPT.test(command))
+      const run = isQuiet ? null : parseTestOutput(out, reprintsIn(command))
+      const subject = COMMIT_COMMAND.test(command) ? commitSubject(out) : null
       if (run) {
         tests = run
         testRuns += 1
         steps.push({ at, kind: 'test', test: run })
-      } else if (isCommit && !use.isError && commitSubject(out) !== null) {
-        steps.push({ at, kind: 'commit', text: commitSubject(out) ?? '' })
-      } else {
+      }
+      if (subject !== null) steps.push({ at, kind: 'commit', text: subject })
+      if (!run && subject === null) {
         const step = group(SHELL_TOOLS.has(use.tool) ? 'command' : 'other', at)
         step.n = (step.n ?? 0) + 1
       }
     }
   })
   const editedFiles: FileChange[] = [...byFile.values()].map(s => ({ path: s.file ?? '', added: s.added ?? 0, removed: s.removed ?? 0, ...(s.kind === 'create' ? { isNew: true } : {}) }))
-  return { steps: steps.slice(0, MAX_STEPS), tests, testRuns, editedFiles }
+  const dropped = Math.max(0, steps.length - MAX_STEPS)
+  if (dropped) steps.splice(1, dropped)
+  return { steps, dropped, tests, testRuns, editedFiles }
 }
 
-/** Puts the real per-file numbers (from version control) on the edit steps that name the same file. */
-export function applyFileStats(steps: Step[], files: FileChange[] | null): Step[] {
+/**
+ * Puts the real per-file numbers (from version control) on the edit steps that name the same file. A path that is not under the
+ * root as spelled (a link in between) goes to the longest entry it ends in.
+ */
+export function applyFileStats(steps: Step[], files: FileChange[] | null, root: string | null): Step[] {
   if (!files) return steps
   return steps.map(s => {
     if ((s.kind !== 'edit' && s.kind !== 'create') || !s.file) return s
-    const file = s.file.replace(/\\/g, '/')
-    const f = files.find(x => x.path === file || file.endsWith(`/${x.path}`))
+    const file = slashes(s.file)
+    let f = entryOf(files, file, root)
+    if (f === null) for (const x of files) if (file.endsWith(`/${x.path}`) && x.path.length > (f?.path.length ?? 0)) f = x
     return f ? { ...s, added: f.added, removed: f.removed } : s
   })
 }
 
-/** Keeps a timeline within room rows: the first step, a "... N more steps" row and the newest steps. */
-export function fitSteps(steps: Step[], room: number): { shown: Step[]; hidden: number } {
-  if (steps.length <= room) return { shown: steps, hidden: 0 }
-  if (room < 3) { const n = Math.max(0, room); return { shown: steps.slice(0, n), hidden: steps.length - n } }
+/** Keeps a timeline within room rows: the first step, a "... N more steps" row (dropped ones included) and the newest steps. */
+export function fitSteps(steps: Step[], room: number, dropped = 0): { shown: Step[]; hidden: number } {
+  if (steps.length <= room) return { shown: steps, hidden: dropped }
+  if (room < 3) { const n = Math.max(0, room); return { shown: steps.slice(0, n), hidden: dropped + steps.length - n } }
   const tail = room - 2
-  return { shown: [steps[0] as Step, ...steps.slice(steps.length - tail)], hidden: steps.length - 1 - tail }
+  return { shown: [steps[0] as Step, ...steps.slice(steps.length - tail)], hidden: dropped + steps.length - 1 - tail }
 }
 
 // --- the summary text ---------------------------------------------------------------------------------------
@@ -533,7 +775,7 @@ export function planBand(s: Summary, input: PlanInput, t: Strings): Plan {
       }
     } else {
       for (let room = Math.min(s.steps.length, MAX_STEPS); room >= 1; room -= 1) {
-        const { shown, hidden } = fitSteps(s.steps, room)
+        const { shown, hidden } = fitSteps(s.steps, room, s.stepsDropped)
         const r = timelineRows(s, cols, shown, hidden, t)
         if (r <= rows) return { mode: 'timeline', files: 0, steps: room, rows: r }
       }

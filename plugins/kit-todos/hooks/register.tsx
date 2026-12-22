@@ -1,11 +1,11 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, PluginOptions, Register } from 'claude-code'
 
-import type { Memory, Shown, Snapshot, Suggestion, Todo } from '../types'
+import type { HandedOff, Memory, Shown, Snapshot, Suggestion, Todo } from '../types'
 import {
   addSuggestion, checkProposal, claimIds, needsReview, planSuggestions, repoKeyOf, unclaimed, BAND_TEXT_MAX, COLORS, PANE_TEXT_MAX, STATUSES,
   configDirCandidates, countText, dueText, localDay, markDoneAt, newId,
-  openTodos, parseIndex, parseTodosForWrite, planBand, planRows, projectSlug, recentlyDone, resolveTodosPath, shortText, soonDaysFrom,
+  openTodos, parseIndex, parseTodosForWrite, planBand, planRows, projectSlug, recentlyDone, resolveMemoryDir, resolveTodosPath, shortText, soonDaysFrom,
   doneMarks, statusOf, taskPrompt, usableTodos, validDue, listRowTextCells, textCells,
 } from './data'
 import type { Status, SuggestionPlan } from './data'
@@ -16,14 +16,18 @@ import type { Lang, Strings } from './i18n'
 
 const PANE = 'kit-todos'
 const ACCENT = '#d77757'
+const LIST_MAX = 50 // tasks the /todo reply prints
 const PANE_STEP = 50 // tasks the pane draws at first, and how many more each "Show more" adds
-const LOCK_TTL = 10_000 // a lock older than this is a stopped writer's and is taken over
+const LOCK_LEASE = 3_000 // how long a writer holds the lock; one past its time is a stopped writer's and is taken over
+const LOCK_LIVE = 10_000 // a lock with more time left than this is not one of ours (versions up to 1.7 took 10 s)
+const LOCK_WAIT = 4_000 // longer than a lease, so a writer killed in the middle of a save never fails the next change
 
 /** The plugin's MCP server (mcp/server.mjs, its key in plugin.json): Claude's propose_todo lives there, and the band
  * takes each proposal from it with relay_suggestions and answers it. No tool.call hook, so Code Mode can run. */
 const RELAY_SERVER = 'kit-todos'
 const RELAY_TOOL = 'relay_suggestions'
-const RELAY_EVERY = 1_000 // how often the band asks for new proposals (a proposal waits at most this long)
+const RELAY_EVERY = 1_000 // how often the band asks for new proposals while Claude works
+const RELAY_IDLE = 5 // idle: only every fifth time (a proposal waits up to 20 s for the band)
 const RELAY_RETRY = 60_000 // after the server could not be reached, wait this long before trying again
 // What the model reads and is told stays English: Claude, not the person, reads it.
 const PROPOSED = 'Proposed to the person; it is saved only if they approve.'
@@ -34,6 +38,7 @@ const hiddenDay = atom({ plugin: 'kit-todos', key: 'hiddenDay' } as const, null 
 const snapshot = atom({ plugin: 'kit-todos', key: 'snapshot' } as const, null as Snapshot | null, { shape: 'snap-2' })
 const shown = atom({ plugin: 'kit-todos', key: 'shown' } as const, null as Shown[] | null)
 const paneLimit = atom({ plugin: 'kit-todos', key: 'paneLimit' } as const, PANE_STEP)
+const handedOff = atom({ plugin: 'kit-todos', key: 'handedOff' } as const, [] as HandedOff[])
 const suggestions = atom({ plugin: 'kit-todos', key: 'suggestions' } as const, [] as Suggestion[])
 const suggestionsShown = atom({ plugin: 'kit-todos', key: 'suggestionsShown' } as const, null as string[] | null)
 
@@ -52,9 +57,19 @@ type Ctx = {
   relay?: string; relayRetryAt?: number; relaying?: boolean
   /** Whether Node.js 18+ runs here (the suggestion server needs it); undefined: not looked at yet. */
   node?: Promise<boolean>
-  /** Ids handed to Claude by "Do it now" or "Draft" this load, the only ones a reply may mark done. */
-  handedOff: Set<string>
+  /** The folder the session started in, for a Claude Code without `session.root`. */
+  startDir?: string
+  where?: Where
+  /** The last memory list read, and the MEMORY.md (folder, time, size) it was read from. */
+  memories?: { from: string; list: Memory[] }
+  /** The number of the last reload begun and of the last one shown, so a slow older one never replaces a newer one. */
+  loads: number
+  loaded: number
+  /** Turns running now, Claude's own and its agents'. */
+  turns: Set<string>
 }
+/** The project: its folder, the repository's main folder (else the project folder), and what tasks are matched by. */
+type Where = { dir: string; root: string; project: string; repo?: string }
 
 function readConfig(options: PluginOptions | undefined): Config {
   const o = options ?? {}
@@ -102,38 +117,70 @@ async function findConfigDirs($: EngineInterface, ctx: Ctx): Promise<string[]> {
 }
 
 /**
- * Where the session is: the repo's folder name when it is in a git repo (a subfolder still counts), else the
- * folder's own, and the repository's stable key (repoKeyOf: its origin remote, else its root path).
+ * The project the session belongs to, wherever Claude has moved with `cd`: the repo's folder name when it is in a git
+ * repo (a subfolder still counts), else the folder's own, and the repository's stable key (repoKeyOf: its origin
+ * remote, else its root path).
  */
-async function placeOf($: EngineInterface, cwd: string): Promise<{ project: string; repo?: string }> {
+async function whereIs($: EngineInterface, ctx: Ctx): Promise<Where> {
+  const cwd = await $.session.cwd()
+  let dir = ctx.startDir ?? cwd
+  try { dir = (await $.session.root()) || dir } catch { /* an older Claude Code */ }
+  // session.repo() answers for the folder Claude is in now, which may be another repository inside this one.
+  if (cwd !== dir && ctx.where?.dir === dir) return ctx.where
   try {
     const repo = await $.session.repo()
-    if (repo?.root) return { project: baseName(repo.root), repo: repoKeyOf(repo.remote, repo.root) }
-    return { project: baseName(cwd), repo: repoKeyOf(null, cwd) }
+    ctx.where = repo?.root
+      ? { dir, root: repo.root, project: baseName(repo.root), repo: repoKeyOf(repo.remote, repo.root) }
+      : { dir, root: dir, project: baseName(dir), repo: repoKeyOf(null, dir) }
+    return ctx.where
   } catch {
     // Unknown whether this is a repository: no key, so a task added now matches by folder name (claimable later).
-    return { project: baseName(cwd) }
+    return { dir, root: dir, project: baseName(dir) }
   }
 }
 
-/** The project's newest memories: the MEMORY.md with the newest modified time among the config folders wins. Never throws. */
-async function loadMemories($: EngineInterface, ctx: Ctx, cwd: string): Promise<Memory[]> {
-  try {
-    let best: { dir: string; mtimeMs: number } | null = null
-    for (const base of await findConfigDirs($, ctx)) {
-      const dir = `${base}/projects/${projectSlug(cwd)}/memory`
+type MemoryIndex = { dir: string; mtimeMs: number; size: number }
+
+/**
+ * The project's MEMORY.md: in `autoMemoryDirectory` when that is set, else under the repository's main folder, which
+ * its worktrees and subfolders share, else under the project's own. The newest among the config folders wins.
+ */
+async function findMemory($: EngineInterface, ctx: Ctx, where: Where): Promise<{ best: MemoryIndex | null; found: number; searched: number }> {
+  const bases = await findConfigDirs($, ctx)
+  let own = ''
+  try { own = resolveMemoryDir(await $.settings.read({ key: 'autoMemoryDirectory' }), await homeDir($, ctx)) } catch { /* not set */ }
+  const slugs = [...new Set([projectSlug(where.root), projectSlug(where.dir)])]
+  for (const dirs of [...(own ? [[own]] : []), ...slugs.map(slug => bases.map(base => `${base}/projects/${slug}/memory`))]) {
+    const hits: MemoryIndex[] = []
+    for (const dir of dirs) {
       try {
         const st = await $.fs.stat(`${dir}/MEMORY.md`)
-        if (!best || st.mtimeMs > best.mtimeMs) best = { dir, mtimeMs: st.mtimeMs }
-      } catch { /* this folder has no memory for the project */ }
+        hits.push({ dir, mtimeMs: st.mtimeMs, size: st.size })
+      } catch { /* no memory here */ }
     }
+    if (hits.length) return { best: hits.reduce((a, b) => (b.mtimeMs > a.mtimeMs ? b : a)), found: hits.length, searched: dirs.length }
+  }
+  return { best: null, found: 0, searched: bases.length }
+}
+
+/**
+ * The project's memories, newest first. MEMORY.md is read again only when it changed; the memories' own times are looked
+ * at each time, except on the idle timer. Never throws.
+ */
+async function loadMemories($: EngineInterface, ctx: Ctx, where: Where, isIdle: boolean): Promise<Memory[]> {
+  try {
+    const { best } = await findMemory($, ctx, where)
     if (!best) return []
     const dir = best.dir
-    const entries = parseIndex(await $.fs.read(`${dir}/MEMORY.md`)).slice(0, 200)
+    const from = `${dir}:${best.mtimeMs}:${best.size}`
+    const known = ctx.memories?.from === from ? ctx.memories.list : null
+    if (known && isIdle) return known
+    const entries = known ?? parseIndex(await $.fs.read(`${dir}/MEMORY.md`)).slice(0, 200)
     const withTimes = await Promise.all(entries.map(async (one) => {
       try { return { ...one, mtimeMs: (await $.fs.stat(`${dir}/${one.file}`)).mtimeMs } } catch { return { ...one, mtimeMs: 0 } }
     }))
-    return withTimes.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    ctx.memories = { from, list: withTimes.sort((a, b) => b.mtimeMs - a.mtimeMs) }
+    return ctx.memories.list
   } catch {
     return []
   }
@@ -170,14 +217,16 @@ async function readLock($: EngineInterface, path: string): Promise<Lock | null> 
  */
 async function acquireLock($: EngineInterface, path: string): Promise<string | null> {
   const token = `${(await $.clock.now()).toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-  for (let attempt = 0; attempt < 40; attempt += 1) {
+  const deadline = (await $.clock.now()) + LOCK_WAIT
+  for (let attempt = 0; attempt < 100; attempt += 1) { // the time decides; the count is for a clock set back meanwhile
     const now = await $.clock.now()
+    if (now > deadline) break
     const held = await readLock($, path)
-    if (held && held.token !== token && held.until > now && held.until - now <= LOCK_TTL) {
+    if (held && held.token !== token && held.until > now && held.until - now <= LOCK_LIVE) {
       await $.clock.sleep(50)
       continue
     }
-    await $.fs.write(path, JSON.stringify({ token, until: now + LOCK_TTL }))
+    await $.fs.write(path, JSON.stringify({ token, until: now + LOCK_LEASE }))
     await $.clock.sleep(25)
     if ((await readLock($, path))?.token === token) return token
   }
@@ -237,16 +286,22 @@ async function failed($: EngineInterface, ctx: Ctx, why: string): Promise<Change
 }
 
 /** Reloads the file and the memories into the snapshot and the status line. Never throws; a failure keeps the last snapshot. */
-async function refresh($: EngineInterface, ctx: Ctx) {
+async function refresh($: EngineInterface, ctx: Ctx, isIdle = false) {
+  const load = ++ctx.loads
   try {
-    const cwd = await $.session.cwd()
-    const [loaded, memories, place] = await Promise.all([
+    const where = await whereIs($, ctx)
+    const [loaded, memories, hidden] = await Promise.all([
       loadTodos($, ctx),
-      ctx.cfg.showMemories ? loadMemories($, ctx, cwd) : Promise.resolve([] as Memory[]),
-      placeOf($, cwd),
+      ctx.cfg.showMemories ? loadMemories($, ctx, where, isIdle) : Promise.resolve([] as Memory[]),
+      Promise.resolve().then(() => $.store.get(hiddenKey(where))).catch(() => undefined),
     ])
     const now = await $.clock.now()
-    const snap: Snapshot = { todos: loaded.todos, problem: loaded.problem, memories, ...place, loadedAt: now }
+    const snap: Snapshot = {
+      todos: loaded.todos, problem: loaded.problem, memories, project: where.project, repo: where.repo, loadedAt: now,
+      ...(typeof hidden === 'string' ? { hiddenDay: hidden } : {}),
+    }
+    if (load < ctx.loaded) return
+    ctx.loaded = load
     await update($, snapshot, () => snap)
     const open = openTodos(snap, now, ctx.cfg.soonDays)
     await $.ui.status(open.length ? `✻ ${countText(open, now, ctx.cfg.soonDays, ctx.t)}` : undefined)
@@ -259,13 +314,14 @@ async function markDone($: EngineInterface, ctx: Ctx, todo: Pick<Todo, 'id' | 'i
   const doneAt = new Date(await $.clock.now()).toISOString()
   const result = await writeTodos($, ctx, list => markDoneAt(list, todo.index, todo.id, doneAt),
     list => list.some(t => entryOf(t).id === todo.id && entryOf(t).done === true && entryOf(t).doneAt === doneAt))
+  if (result.ok) await update($, handedOff, list => list.filter(x => x.id !== todo.id))
   await refresh($, ctx)
   return result
 }
 
 /** Adds a task to the file. `extra`: the due day and note of an approved suggestion, saved with it as the card showed them. */
 async function addTodo($: EngineInterface, ctx: Ctx, text: string, extra: { due?: string; note?: string } = {}): Promise<Changed> {
-  const { project, repo } = await placeOf($, await $.session.cwd())
+  const { project, repo } = await whereIs($, ctx)
   const now = await $.clock.now()
   let id = ''
   const result = await writeTodos($, ctx, (list) => {
@@ -296,18 +352,46 @@ async function claimTodos($: EngineInterface, ctx: Ctx): Promise<{ result: Chang
   return { result, count }
 }
 
-/** Hides the band until tomorrow, by the clock at the moment of the press. */
-async function hideToday($: EngineInterface) {
-  const now = await $.clock.now()
-  await update($, hiddenDay, () => localDay(now))
+/** Where "Hide today" is kept for a project, for its other sessions and after a /clear. */
+const hiddenKey = (place: { project: string; repo?: string }) => `hidden:${place.repo ?? place.project}`
+
+/** Hides the band until tomorrow in this session, by the clock at the moment of the press; the day it hid. */
+async function hideToday($: EngineInterface): Promise<string> {
+  const day = localDay(await $.clock.now())
+  await update($, hiddenDay, () => day)
+  return day
+}
+
+/**
+ * The "Hide today" button: every session of this project hides the band until tomorrow. Once the project's own record
+ * holds it, this session follows that record too, so a /todo in any session brings the band back here.
+ */
+async function hideButton($: EngineInterface, ctx: Ctx) {
+  const day = await hideToday($)
+  try { await $.store.set(hiddenKey(await whereIs($, ctx)), day) } catch { return /* hidden in this session only */ }
+  await refresh($, ctx, true)
+  if ((await read($, snapshot))?.hiddenDay === day) await update($, hiddenDay, () => null)
+}
+
+/** Puts a prompt in the prompt box, after what the person has typed there, never over it. */
+async function fillPrompt($: EngineInterface, text: string) {
+  let typed = ''
+  try { typed = String((await $.prompt.read())?.text ?? '') } catch { /* no box to read */ }
+  if (typed.includes(text)) return // pressed twice
+  await $.prompt.fill(typed.trim() ? { text: `\n\n${text}`, mode: 'append' } : { text, mode: 'replace' })
+}
+
+/** Notes a task given to Claude: only these may be marked done by its reply. In the state, so a reload keeps them. */
+async function noteHandOff($: EngineInterface, todo: Todo) {
+  await update($, handedOff, list => [...list.filter(x => x.id !== todo.id), { id: todo.id, index: todo.index }].slice(-50))
 }
 
 async function doNow($: EngineInterface, ctx: Ctx, todo: Todo, shownCells = Infinity) {
   const file = await todosPath($, ctx)
-  ctx.handedOff.add(todo.id) // only a task handed to Claude here may be marked done by its reply
+  await noteHandOff($, todo)
   if (needsReview(todo, shownCells)) {
     // The prompt holds text the card did not show: put it in the prompt box to read first.
-    await $.prompt.fill({ text: taskPrompt(todo, file), mode: 'replace' })
+    await fillPrompt($, taskPrompt(todo, file))
     try { await $.ui.toast(ctx.t.reviewToast) } catch { /* drafted anyway */ }
     return
   }
@@ -316,8 +400,8 @@ async function doNow($: EngineInterface, ctx: Ctx, todo: Todo, shownCells = Infi
 }
 
 async function draft($: EngineInterface, ctx: Ctx, todo: Todo) {
-  ctx.handedOff.add(todo.id)
-  await $.prompt.fill({ text: taskPrompt(todo, await todosPath($, ctx)), mode: 'replace' })
+  await noteHandOff($, todo)
+  await fillPrompt($, taskPrompt(todo, await todosPath($, ctx)))
 }
 
 async function openPane($: EngineInterface, ctx: Ctx) {
@@ -407,10 +491,12 @@ async function relayServer($: EngineInterface, ctx: Ctx): Promise<string | null>
   if (ctx.relay) return ctx.relay
   const now = await $.clock.now()
   if (ctx.relayRetryAt !== undefined && now < ctx.relayRetryAt) return null
-  const out = await $.mcp.connect(RELAY_SERVER).catch(() => null)
-  if (out?.isConnected) { ctx.relay = out.server; return ctx.relay }
   ctx.relayRetryAt = now + RELAY_RETRY
-  return null
+  const out = await $.mcp.connect(RELAY_SERVER).catch(() => null)
+  if (!out?.isConnected) return null
+  ctx.relay = out.server
+  ctx.relayRetryAt = undefined
+  return ctx.relay
 }
 
 /**
@@ -447,9 +533,10 @@ async function relaySuggestions($: EngineInterface, ctx: Ctx) {
 // --- the module ------------------------------------------------------------------------------------------------
 
 export const register: Register = (on, options) => {
-  const ctx: Ctx = { cfg: readConfig(options), home: '', dirs: null, lang: 'en', t: stringsFor('en'), accepting: new Set(), handedOff: new Set() }
+  const ctx: Ctx = { cfg: readConfig(options), home: '', dirs: null, lang: 'en', t: stringsFor('en'), accepting: new Set(), turns: new Set(), loads: 0, loaded: 0 }
 
   on('session.start', async ($, e, next) => {
+    ctx.startDir = e.cwd
     // The to-do list never blocks a session from starting.
     try { await settleLanguage($, ctx) } catch { /* English */ }
     const withSuggestions = ctx.cfg.allowSuggestions
@@ -462,41 +549,60 @@ export const register: Register = (on, options) => {
     } catch { /* no command, the band still works */ }
     try {
       await refresh($, ctx)
-      await $.clock.every(60_000, () => { void refresh($, ctx) })
+      await $.clock.every(60_000, () => { void refresh($, ctx, true) })
     } catch { /* no refresh timer */ }
     // Claude's propose_todo is served by the plugin's MCP server; the band fetches and answers proposals on a timer.
     if (withSuggestions) {
-      try { await $.clock.every(RELAY_EVERY, () => { relaySuggestions($, ctx).catch(() => undefined) }) } catch { /* Claude's proposals time out */ }
+      let tick = 0
+      try {
+        await $.clock.every(RELAY_EVERY, () => {
+          if (ctx.turns.size > 0 || tick++ % RELAY_IDLE === 0) relaySuggestions($, ctx).catch(() => undefined)
+        })
+      } catch { /* Claude's proposals time out */ }
     }
+    return next(e)
+  })
+
+  // A /clear or a /resume inside the session empties the state and starts no session: load the band again after it.
+  on('session.end', ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      ctx.turns.clear()
+      try { $.clock.after(300, () => { void refresh($, ctx) }) } catch { /* the minute timer loads it */ }
+    }
+    return next(e)
+  })
+
+  on('turn.start', ($, e, next) => {
+    ctx.turns.add(e.turnId)
     return next(e)
   })
 
   // The suggestion server runs on Node.js. Without Node 18+ it is held back here, so it is listed as disabled in /mcp
   // instead of failing at every start; everything else works and Claude simply has no propose_todo tool.
-  on('mcp.connect', async ($, e, next) => {
-    const mine = e.provider.plugin === 'kit-todos' || e.provider.plugin.startsWith('kit-todos@')
-    if (!mine || (await hasNode($, ctx))) return next(e)
+  // By a glob: a name an older Claude Code does not know would keep the whole module from loading.
+  on('mcp.*', { provider: { plugin: /^kit-todos(@|$)/ } }, async ($, e, next) => {
+    if (!next.is('mcp.connect', e) || (await hasNode($, ctx))) return next(e)
     return { value: { isConnected: false as const, reason: 'disabled' as const, message: 'kit-todos suggestions need Node.js 18 or later; the rest of kit-todos works without it.' } }
   })
 
   on('turn.complete', async ($, e, next) => {
+    ctx.turns.delete(e.turnId)
     // "Do it now" asks Claude to end its reply with `kit-todos done <id>`: the plugin marks the task itself, so Claude
     // never edits the to-do file (no permission prompt for a path outside the project). Main loop only; the id must
     // name an open task.
+    const isMain = e.agentId === undefined
     try {
-      const answer = e.agentId === undefined && typeof e.answer === 'string' ? e.answer : ''
+      const answer = isMain && typeof e.answer === 'string' ? e.answer : ''
       // A reply can only finish a task this session handed to Claude ("Do it now" or "Draft"), once: text in a repo
       // or a tool output that tells Claude to print the line cannot touch any other task.
-      for (const id of doneMarks(answer)) {
-        if (!ctx.handedOff.has(id)) continue
-        ctx.handedOff.delete(id)
-        const done = await markDone($, ctx, { id, index: -1 })
-        if (!done.ok) ctx.handedOff.add(id) // the write failed: the next reply may still mark it
-      }
+      const marks = doneMarks(answer)
+      const given = marks.length ? await read($, handedOff) : []
+      const task = marks.map(id => given.find(x => x.id === id)).find(x => x !== undefined)
+      if (task) await markDone($, ctx, task) // a failed write keeps it, so the next reply may still mark it
     } catch (err) {
       $.ui.log(`kit-todos: done mark not applied: ${String(err)}`, { to: 'debug' })
     }
-    await refresh($, ctx)
+    if (isMain) await refresh($, ctx)
     if (ctx.cfg.allowSuggestions) await relaySuggestions($, ctx).catch(() => undefined)
     return next(e)
   })
@@ -605,7 +711,7 @@ async function doctor($: EngineInterface, ctx: Ctx): Promise<string[]> {
     if (!file) return { level: 'PASS', name: 'lock', detail: d.lockNoFile }
     const lockFile = `${file}.lock`
     if (!(await $.fs.exists(lockFile))) return { level: 'PASS', name: 'lock', detail: d.lockNone }
-    const state = lockState(await readLock($, lockFile), await $.clock.now(), LOCK_TTL)
+    const state = lockState(await readLock($, lockFile), await $.clock.now(), LOCK_LIVE)
     if (state.state === 'live') return { level: 'PASS', name: 'lock', detail: d.lockLive(Math.ceil(state.msLeft / 1000)) }
     if (state.state === 'stale') return { level: 'WARN', name: 'lock', detail: d.lockStale(Math.round(state.msAgo / 1000)), fix: d.lockStaleFix }
     return { level: 'PASS', name: 'lock', detail: d.lockNone }
@@ -613,15 +719,10 @@ async function doctor($: EngineInterface, ctx: Ctx): Promise<string[]> {
 
   await check('memories', async () => {
     if (!ctx.cfg.showMemories) return { level: 'PASS', name: 'memories', detail: d.memoriesOff }
-    let cwd = ''
-    try { cwd = await $.session.cwd() } catch { /* below */ }
-    if (!cwd) return { level: 'WARN', name: 'memories', detail: d.memoriesUnknown, fix: d.memoriesUnknownFix }
-    const dirs = await findConfigDirs($, ctx)
-    let found = 0
-    for (const base of dirs) {
-      if (await $.fs.stat(`${base}/projects/${projectSlug(cwd)}/memory/MEMORY.md`).then(() => true, () => false)) found += 1
-    }
-    return { level: 'PASS', name: 'memories', detail: d.memoriesFound(found, dirs.length) }
+    const where = await whereIs($, ctx).catch(() => null)
+    if (!where?.dir) return { level: 'WARN', name: 'memories', detail: d.memoriesUnknown, fix: d.memoriesUnknownFix }
+    const { found, searched } = await findMemory($, ctx, where)
+    return { level: 'PASS', name: 'memories', detail: d.memoriesFound(found, searched) }
   })
 
   await check('settings', async () => {
@@ -708,6 +809,7 @@ async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<{
   }
   if (verb) return { text: usage }
   await update($, hiddenDay, () => null)
+  try { await $.store.delete(hiddenKey(await whereIs($, ctx))) } catch { /* it was hidden in this session only */ }
   await refresh($, ctx)
   await openPane($, ctx)
   const snap = await read($, snapshot)
@@ -715,7 +817,7 @@ async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<{
   const soonDays = ctx.cfg.soonDays
   const open = openTodos(snap, now, soonDays)
   await update($, shown, () => open.map(x => ({ id: x.id, index: x.index, text: x.text })))
-  const lines = open.map((x, i) => {
+  const lines = open.slice(0, LIST_MAX).map((x, i) => {
     const label = t.status[statusOf(x, now, soonDays)]
     return `${i + 1}. [${label}] ${shortText(x.text, 200)}${validDue(x) ? ` - ${dueText(x, now, t)}` : ''}`
   })
@@ -728,8 +830,9 @@ async function runCommand($: EngineInterface, ctx: Ctx, args: string): Promise<{
   ]
   return {
     text: [
-      t.listHeader(snap?.project ?? t.thisProject, lines.length),
+      t.listHeader(snap?.project ?? t.thisProject, open.length),
       ...(lines.length ? lines : [t.noOpen]),
+      ...(open.length > LIST_MAX ? [t.moreInReply(open.length - LIST_MAX)] : []),
       ...(hints.length ? [...hints, t.claimHint] : []),
       ...(snap?.problem ? [t.warning(snap.problem)] : []),
       t.listFile(await todosPath($, ctx) || t.unknownFile),
@@ -782,7 +885,7 @@ async function renderBand($: EngineInterface, ctx: Ctx, e: any, next: any) {
   const pending = await read($, suggestions)
   if (e.props.hasSurvey || e.props.isWorking) return next(e)
   // Suggestions wait for a decision, so "Hide today" (which hides the task list) leaves them showing.
-  const showTasks = !!snap && todos.length > 0 && (await read($, hiddenDay)) !== localDay(now)
+  const showTasks = !!snap && todos.length > 0 && (await read($, hiddenDay)) !== localDay(now) && snap.hiddenDay !== localDay(now)
   if (!showTasks && pending.length === 0) return next(e)
   const ui = $.ui.resolve(e)
   const rows: number = e.props.maxRows ?? 40
@@ -796,7 +899,7 @@ async function renderBand($: EngineInterface, ctx: Ctx, e: any, next: any) {
     return sugNode
   }
   const plan = planBand(Math.max(1, rows - sugPlan.rows), cols, todos, t)
-  bandRows = sugPlan.rows + planRows(plan, todos, t)
+  bandRows = sugPlan.rows + planRows(plan, cols, todos, t)
   const colors = palette(e.surface)
   let tasksNode
   if (plan.mode === 'line') {
@@ -831,7 +934,7 @@ function bandActions($: EngineInterface, ctx: Ctx, ui: any) {
   return (
     <Box flexDirection="row" columnGap={1}>
       <Button key="open" label={ctx.t.buttons.open} onPress={() => openPane($, ctx)} />
-      <Button key="hide" label={ctx.t.buttons.hide} onPress={() => hideToday($)} />
+      <Button key="hide" label={ctx.t.buttons.hide} onPress={() => hideButton($, ctx)} />
     </Box>
   )
 }

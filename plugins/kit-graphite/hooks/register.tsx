@@ -195,9 +195,10 @@ async function doctor($: EngineInterface, s: State): Promise<string[]> {
   for (const [name, rel] of [['terminal-image', BACKDROP_IMAGE], ['terminal-script', BACKDROP_SCRIPT]] as const) {
     await check(name, async () => {
       if (!windows) return { level: 'PASS', name, detail: d.terminalNotNeeded }
-      const found = root !== '' && await $.fs.exists(`${root}/${rel}`)
+      const path = `${root}/${rel}`
+      const found = root !== '' && await $.fs.exists(path)
       return found
-        ? { level: 'PASS', name, detail: d.terminalFound(rel) }
+        ? { level: 'PASS', name, detail: rel === BACKDROP_SCRIPT ? d.terminalRun(path.replace(/\//g, '\\')) : d.terminalFound(rel) }
         : { level: 'WARN', name, detail: d.terminalMissing(rel), fix: d.terminalMissingFix }
     })
   }

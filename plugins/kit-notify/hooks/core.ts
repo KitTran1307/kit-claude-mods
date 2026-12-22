@@ -1,5 +1,6 @@
 // Pure logic of kit-notify: no engine calls, so every function here is unit-tested on its own.
 import type { AwayEvent, QueueItem } from '../types'
+import type { Strings } from './i18n'
 
 export const QUEUE_MAX = 20
 export const TEXT_MAX = 4000
@@ -118,7 +119,21 @@ export function isPerson(origin: unknown): boolean {
 
 /** The kinds of Notification a person must act on; the others (idle, sign-in, our own) never ring. */
 export function isNeedsYou(type: unknown): boolean {
-  return type === 'permission_prompt' || type === 'elicitation_dialog'
+  return type === 'permission_prompt' || type === 'elicitation_dialog' || type === 'elicitation_url_dialog'
+}
+
+/** What Claude asks, in one line, from the tool it wants to use: the question itself, a plan, or the tool's name. */
+export function askText(t: Strings, toolName: unknown, input: unknown): string {
+  const name = typeof toolName === 'string' ? toolName : ''
+  if (name === 'AskUserQuestion') {
+    const questions = (input as { questions?: unknown } | null | undefined)?.questions
+    return shortLine(Array.isArray(questions) ? questions[0]?.question : '', 200) || t.needsBody
+  }
+  if (name === 'ExitPlanMode') return t.needsPlan
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(name)
+  // A plugin's server is named plugin_<plugin>_<server>.
+  const tool = shortLine(mcp ? `${mcp[2]} (${mcp[1]!.replace(/^plugin_[^_]+_/, '')})` : name, 60)
+  return tool ? t.needsTool(tool) : t.needsBody
 }
 
 // --- the queue ------------------------------------------------------------------------------------------------------
@@ -170,9 +185,15 @@ export function parseQueueArgs(args: string): { verb: Verb; rest: string } {
     next: 'next', now: 'next', send: 'next', help: 'help', '?': 'help',
   }
   const verb = verbs[word]
-  // A word that is a verb only when nothing else is meant: "/queue clear" clears, "/queue add clear the logs" adds.
+  // "/queue pause the build" is a prompt. "remove second" and "clear all" are meant for the queue, so no guess is made: the answer
+  // shows the commands and how to queue the text, and nothing is sent to Claude.
   if (verb === 'add') return { verb, rest }
-  if (verb !== undefined && (rest === '' || verb === 'remove')) return { verb, rest }
+  if (verb !== undefined && rest === '') return { verb, rest }
+  if (verb === 'remove' || verb === 'clear') {
+    const nth = verb === 'remove' ? /^[#(]*\s*(\d+)\s*[.,:;)]*$/.exec(rest) : null // 2, #2, 2. or (2)
+    if (nth) return { verb, rest: nth[1]! }
+    return { verb: 'help', rest: text }
+  }
   return { verb: 'add', rest: text }
 }
 

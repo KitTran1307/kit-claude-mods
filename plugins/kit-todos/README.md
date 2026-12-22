@@ -33,14 +33,14 @@ and a single line when there is almost no room. It never scrolls.
 
 ## Requirements
 
-- A recent Claude Code with plugin hooks modules. The one-line installs below need 2.1.275 or later in a session
-  (`/plugin install … --marketplace`) and 2.1.292 or later from a shell (`claude plugin install … --marketplace`).
+- Claude Code 2.1.287 or later, the first version with plugins of this kind. The one-line install from a shell
+  (`claude plugin install … --marketplace`) needs 2.1.292 or later.
 - The Claude Code CLI or the Claude desktop app, on Windows, macOS or Linux.
 - [Node.js](https://nodejs.org) 18 or later on your `PATH`, only for [tasks Claude suggests](#tasks-claude-suggests):
   the suggestion tool is a small local MCP server with no dependencies. Without Node everything else works and Claude
   simply has no suggestion tool: the plugin holds the server back (`/mcp` lists it as disabled), so no error shows.
-  No Python, no account. The plugin only reads and writes your todos file and reads the
-  project's memory index; it uses no network.
+  No Python, no account. The plugin only reads and writes your todos file, reads the
+  project's memory index and remembers the day you pressed **Hide today**; it uses no network.
 - Works with [Code Mode](https://code.claude.com/docs/en/code-mode): the plugin hooks no tool calls.
 
 ## Install
@@ -109,7 +109,7 @@ Set them in any of these ways:
 
 | Command | What it does |
 | --- | --- |
-| `/todo` | Opens the pane and lists this project's open tasks, numbered, with the path of the todos file. Also shows the band again if you hid it. |
+| `/todo` | Opens the pane and lists this project's open tasks, numbered (the first 50; the pane has them all), with the path of the todos file. Also shows the band again if you hid it. |
 | `/todo add <task>` | Adds a task for the current project to the file. The first one creates the file. |
 | `/todo done <number>` | Marks a task done, using its number in the last `/todo` list of this session. It stays visible in the pane for 24 hours. |
 | `/todo claim` | Links the open tasks for this folder name to this repository. Use it for tasks created before version 1.3 (other folders with the same name stop showing them) and for tasks hidden after you moved this repository or changed its remote. `/todo` tells you when this is needed. |
@@ -120,16 +120,17 @@ Set them in any of these ways:
 
 Without a task or a number, `/todo add` and `/todo done` print their usage and change nothing. The number in
 `/todo done` always refers to the last `/todo` list in this session, even if another session has changed the list
-since. In a new session, run `/todo` first. If that task is no longer in the file, nothing is changed and the reply
-says so.
+since. In a new session or after `/clear`, run `/todo` first. If that task is no longer in the file, nothing is changed
+and the reply says so.
 
 `/todo accept` and `/todo reject` use the numbers of the last `/todo suggestions` list of this session, like `/todo done`
 does for `/todo`: run `/todo suggestions` first. `all` means the suggestions that list showed, so one that arrived
 after it is never added unseen. With `allowSuggestions` off, these three commands are not available.
 
-Buttons: **Do it now** sends the task to Claude as a prompt (and hides the band for the day), **Draft** only puts it
-in the prompt box so you can edit it first, **Done** (in the pane) marks it done, **Open list** opens the pane,
-**Hide today** hides the band until tomorrow. The pane draws 50 open tasks at first; **Show more** draws 50 more.
+Buttons: **Do it now** sends the task to Claude as a prompt (and hides the band for the day in this session), **Draft**
+only puts it in the prompt box so you can edit it first (after anything you have typed there, never over it), **Done** (in
+the pane) marks it done, **Open list** opens the pane, **Hide today** hides the band until tomorrow in every session of
+this project (`/todo` in any of them brings it back, in the others within a minute). The pane draws 50 open tasks at first; **Show more** draws 50 more.
 
 **Do it now** sends at once only when the card shows everything the prompt carries. When the task has a `note`, text
 longer than the card shows, wider than a one-line list row shows (a short terminal), or on several lines, an `id` outside letters, digits, `.`, `_` and `-` (64 at most), or invisible characters
@@ -138,7 +139,8 @@ send it. This keeps a todos file edited by someone else, or imported, from slipp
 
 The prompt Claude receives asks it to end its last reply with the line `kit-todos done <id>` once the task is finished
 and verified, and to ask you before it decides anything on your behalf. The plugin reads that line and marks the task
-done itself, so Claude never edits your todos file (and you get no permission prompt for it).
+done itself, so Claude never edits your todos file (and you get no permission prompt for it). Only a task handed over in
+this session counts; if you resumed the conversation in between, press **Done** or use `/todo done`.
 
 ### `/todo doctor`
 
@@ -148,7 +150,7 @@ files hold, and the words follow your language setting (English or Vietnamese).
 
 | Check | What it looks at |
 | --- | --- |
-| `claude-code` | The Claude Code version against the oldest one this plugin is meant for (2.1.275). If the version cannot be read, it says so quietly (a WARN, never a FAIL). |
+| `claude-code` | The Claude Code version against the oldest one this plugin is meant for (2.1.287). If the version cannot be read, it says so quietly (a WARN, never a FAIL). |
 | `node` | Whether Node.js 18 or later is installed. Without it the suggestion feature switches itself off and everything else works, so it is a WARN. |
 | `todos-file` | Where the todos file is, and whether it is readable valid JSON. A file that does not exist yet is fine: an empty list. |
 | `todos-folder` | That the folder exists. Whether it can be written is only known when a task is added, because a test file could be left behind. |
@@ -165,9 +167,9 @@ task to you instead of leaving it in the chat. The tool description tells Claude
 doing now, once per task, and never for work it is about to do.
 
 The tool comes from the plugin's own MCP server (`mcp__plugin_kit-todos_kit-todos__propose_todo`), which holds each
-suggestion until the band, asking every second, takes it and answers Claude. If the band is not running (for example
-in `claude -p` without hooks modules), Claude is told after 20 seconds that nobody picked the suggestion up and to
-mention it in its message instead. The server also lists `relay_suggestions`, which only the band uses.
+suggestion until the band, asking every second while Claude works, takes it and answers Claude. If the band is not
+running (for example in `claude -p` without hooks modules), Claude is told after 20 seconds that nobody picked the
+suggestion up and to mention it in its message instead. The server also lists `relay_suggestions`, which only the band uses.
 
 - **Nothing is saved until you approve.** The tool does not touch your todos file. It only puts the task on a card
   above the prompt: `Claude suggests: <task>` with **Add** and **Dismiss**. The pane shows the same cards.
@@ -214,7 +216,7 @@ A JSON array of tasks. Edit it by hand, let Claude edit it, or use `/todo add`.
 | `id` | yes | A non-empty string; keep it to letters, digits, `.`, `_` and `-` (64 at most), or **Do it now** drafts instead of sending. Claude is told this id when you hand it a task. Make them unique; repeats still work (see below). |
 | `text` | yes | The task. Long text is shortened on screen, but Claude gets all of it. |
 | `note` | no | Extra detail sent to Claude with the task. |
-| `project` | no | The folder name of the project's git repository (or of the working folder when it is not a repository), compared ignoring case. Used to find the task only when it has no `repo`. A task with neither `project` nor `repo` shows in every project. |
+| `project` | no | The folder name of the project's git repository (or of the folder the session started in when it is not a repository), compared ignoring case. Used to find the task only when it has no `repo`. A task with neither `project` nor `repo` shows in every project. |
 | `repo` | no | The repository the task belongs to; `/todo add` and `/todo claim` set it. It is `git:<host>/<owner>/<name>` from the `origin` remote, so the task stays with the repository when you rename or re-clone the folder. Without a remote it is `path:<folder>`. When set, the task shows only in that repository. |
 | `due` | no | A day, `YYYY-MM-DD`. Anything else (`2026-11-9`, `2026-02-30`, `tomorrow`) counts as no date. |
 | `done` | no | `true` when finished. Anything but `true` means open. |
@@ -253,7 +255,8 @@ The band is not showing:
    `project` shows only in folders with that name. Run `/todo` to see what the plugin found and which file it reads
    (`List file:`). If you renamed the folder of a task created before version 1.3, change its `project` to the new
    name, then run `/todo claim`.
-3. You pressed **Hide today** or **Do it now**. The band returns tomorrow, or run `/todo` to bring it back.
+3. You pressed **Hide today** (in any session of this project) or **Do it now** (in this one). The band returns tomorrow,
+   or run `/todo` to bring it back.
 4. A question dialog (survey) is open, or Claude is working. The band comes back when it is idle.
 5. The todos file cannot be read: `/todo` prints a `Warning:` with the reason. Check the path in `todosFile`.
 6. The plugin is not enabled: check `/plugin`.
@@ -265,7 +268,8 @@ while Claude is working or a question dialog is open, and when `showBand` is `fa
 
 The latest memory is missing: `showMemories` is `false`, or Claude Code has no memory index yet for this project.
 Memories are read from `<config folder>/projects/<project>/memory/MEMORY.md` of the current profile only
-(`$CLAUDE_CONFIG_DIR`, else `~/.claude`). With `memoriesAllProfiles` on, `~/.claude` and every `~/.claude-*` folder
+(`$CLAUDE_CONFIG_DIR`, else `~/.claude`), where `<project>` is the main folder of the git repository, which its worktrees
+and subfolders share, or from the folder in Claude Code's `autoMemoryDirectory` setting. With `memoriesAllProfiles` on, `~/.claude` and every `~/.claude-*` folder
 are read too and the newest one wins (another account's memories can then show in this session).
 
 Still stuck: start Claude Code with `claude --debug` and look for lines that begin with `kit-todos:`. They say when

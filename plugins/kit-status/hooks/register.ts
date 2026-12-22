@@ -1,12 +1,14 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, SessionState } from 'claude-code'
 
 export type Status = 'run' | 'wait' | 'ask' | 'done'
 const DOT: Record<Status, string> = { run: '🔵', wait: '⏳', ask: '🟠', done: '✅' }
 const SERVER = 'ccd_session_mgmt'
-// A background shell nobody heard back from in this long no longer counts.
-const STALE_MS = 2 * 60 * 60 * 1000
+// A background command that never ends (a dev server) stops counting after this long.
+export const STALE_MS = 2 * 60 * 60 * 1000
 // Subagent states that will still wake the session.
 const LIVE = new Set(['pending', 'running', 'waiting'])
+// Agents are read from $.agent.list(), which knows an idle one.
+const AGENTS = new Set(['subagent', 'teammate'])
 
 // Strip a dot this mod put there earlier, so a title carries at most one.
 export function withDot(title: string, status: Status): string {
@@ -14,35 +16,33 @@ export function withDot(title: string, status: Status): string {
   return `${DOT[status]} ${bare}`
 }
 
-// A reply that ends on a question waits on the person.
+// A reply whose last line ends with a question mark waits on the person; code blocks and links do not count.
 export function endsOnQuestion(text: string): boolean {
-  return text.trim().slice(-300).includes('?')
+  const plain = text
+    .replace(/```[\s\S]*?(```|$)/g, '')
+    .replace(/https?:\/\/\S*?(?=[?？؟]?[)\]"'*_~>.,]*(\s|$))/g, '')
+  const last = plain.split('\n').map(l => l.trim()).filter(Boolean).at(-1) ?? ''
+  return /[?？؟][\s"'”’»)\]}*_`~>）」』】]*$/.test(last)
 }
 
-export function isBackgroundShell(e: { tool: string; run_in_background?: unknown }): boolean {
-  return e.tool === 'Bash' && e.run_in_background === true
-}
-
-// The task id a background Bash call answers with, as its notification names it later.
-export function taskIdOf(result: unknown): string | undefined {
-  return /with ID: ([A-Za-z0-9_-]+)/.exec(JSON.stringify(result ?? ''))?.[1]
-}
-
-// The task ids a turn's text reports as finished.
-export function finishedIn(text: string): string[] {
-  return [...text.matchAll(/<task-id>([^<]+)<\/task-id>/g)].map(m => m[1] ?? '')
-}
-
-export function statusAtEnd(asked: boolean, answer: string, background: number): Status {
-  if (asked || endsOnQuestion(answer)) return 'ask'
-  return background > 0 ? 'wait' : 'done'
-}
-
+// What the session shows by itself, and whether a question or permission prompt covers it.
+let base: Status = 'done'
+let isWaiting = false
 let last: Status | undefined
-let offline = false
+let isDeclined = false
+let queue = Promise.resolve()
 
-async function mark($: EngineInterface, status: Status) {
-  if (offline || status === last) return
+let asked = false
+let mainTurn: string | undefined
+// Background work Claude Code listed as running when Claude last stopped, agents aside.
+const running = new Map<string, { since: number; isCommand: boolean }>()
+let staleTimer: { cancel: () => void } | undefined
+
+const wanted = (): Status => (isWaiting ? 'ask' : base)
+
+async function put($: EngineInterface): Promise<void> {
+  const status = wanted()
+  if (isDeclined || status === last) return
   try {
     const got = await $.mcp.call(SERVER, 'get_session', { session_id: 'self' })
     const text = got.content.map(c => (c.type === 'text' ? c.text : '')).join('')
@@ -53,15 +53,20 @@ async function mark($: EngineInterface, status: Status) {
       const set = await $.mcp.call(SERVER, 'set_session_title', { session_id: 'self', title: next })
       // Declined (a title the person set, outside bypass mode): stop asking for this session.
       if (set.isError) {
-        offline = true
+        isDeclined = true
         return
       }
     }
     last = status
   } catch {
-    // Not in the desktop app (terminal, cloud): nothing to color.
-    offline = true
+    // No desktop app here (terminal, cloud), or not reachable yet: the next change tries again.
   }
+}
+
+// One title change at a time, so a slow one never lands after a newer one.
+function show($: EngineInterface): Promise<void> {
+  queue = queue.then(() => put($))
+  return queue
 }
 
 async function liveAgents($: EngineInterface): Promise<number> {
@@ -72,48 +77,96 @@ async function liveAgents($: EngineInterface): Promise<number> {
   }
 }
 
-let asked = false
-let mainTurn: string | undefined
-// Background shells still running: task id to when it started.
-const shells = new Map<string, number>()
+// A turn cut off by the person ends with no new list, so what a notification reports as ended goes here.
+function forgetEnded(text: string): void {
+  if (text.includes('<status>')) for (const id of running.keys()) if (text.includes(`<task-id>${id}<`)) running.delete(id)
+}
+
+// The hourglass while something still runs, else the check; looks again when the oldest command goes stale.
+async function rest($: EngineInterface): Promise<Status> {
+  const now = await $.clock.now()
+  const counted = [...running.values()].filter(task => !task.isCommand || now - task.since < STALE_MS)
+  const commands = counted.filter(task => task.isCommand)
+  staleTimer?.cancel()
+  staleTimer = undefined
+  if (commands.length > 0) {
+    staleTimer = $.clock.after(Math.min(...commands.map(task => task.since)) + STALE_MS - now, async () => {
+      if (mainTurn !== undefined || base !== 'wait') return
+      const resting = await rest($)
+      if (mainTurn !== undefined) return
+      base = resting
+      await show($)
+    })
+  }
+  return counted.length + (await liveAgents($)) > 0 ? 'wait' : 'done'
+}
 
 export const register: Register = on => {
   on('turn.start', async ($, e, next) => {
     if (!e.agentId) {
       asked = false
+      isWaiting = false
       mainTurn = e.turnId
-      for (const id of finishedIn(e.text)) shells.delete(id)
-      await mark($, 'run')
+      base = 'run'
+      forgetEnded(e.text)
+      await show($)
     }
+    return next(e)
+  })
+
+  // A command that ends while Claude still works is reported here, with no turn of its own.
+  on('prompt.submit', ($, e, next) => {
+    if (e.origin?.kind === 'task-notification') forgetEnded(e.text)
     return next(e)
   })
 
   on('tool.call', async ($, e, next) => {
     if (e.agentId) return next(e)
-    if (e.tool === 'AskUserQuestion') {
-      await mark($, 'ask')
+    const tool = String(e.tool)
+    if (tool === 'AskUserQuestion') {
+      isWaiting = true
+      await show($)
       try {
         return await next(e)
       } finally {
-        await mark($, 'run')
+        isWaiting = false
+        await show($)
       }
     }
-    if (isBackgroundShell(e as { tool: string; run_in_background?: unknown })) {
-      const out = await next(e)
-      const at = await $.clock.now()
-      shells.set(taskIdOf(out) ?? `unknown-${at}`, at)
-      return out
+    if (tool === 'mcp__ccd_turn__wrap_up' && typeof (e as { ask?: unknown }).ask === 'string') asked = true
+    return next(e)
+  })
+
+  // Raised before the main turn completes, with everything that still runs in this session.
+  on('classic.Stop', async ($, e, next) => {
+    const now = await $.clock.now()
+    const listed = (e.background_tasks ?? []).filter(task => !AGENTS.has(task.type))
+    const since = new Map([...running].map(([id, task]) => [id, task.since]))
+    running.clear()
+    for (const { id, type } of listed) running.set(id, { since: since.get(id) ?? now, isCommand: type === 'shell' })
+    return next(e)
+  })
+
+  // By glob: an older Claude Code does not know session.state, and naming it there would refuse the whole module.
+  on('session.*', async ($, e, next) => {
+    if ((next.event as string) === 'session.state') {
+      const { status, waitingFor } = e as SessionState
+      isWaiting = status === 'waiting' && (waitingFor === 'permission prompt' || waitingFor === 'input needed')
+      if (last !== undefined) await show($)
     }
-    if ((e as { tool: string }).tool === 'mcp__ccd_turn__wrap_up' && typeof (e as { ask?: unknown }).ask === 'string') asked = true
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
     const out = await next(e)
     if (e.turnId === mainTurn) {
-      const now = await $.clock.now()
-      for (const [id, at] of shells) if (now - at > STALE_MS) shells.delete(id)
-      await mark($, statusAtEnd(asked, out.text, shells.size + (await liveAgents($))))
+      const resting = await rest($)
+      if (e.turnId !== mainTurn) return out
+      const needsYou = e.reason === 'error' || e.reason === 'refusal' || asked || endsOnQuestion(out.text)
+      mainTurn = undefined
+      isWaiting = false
+      base = needsYou ? 'ask' : resting
+      await show($)
     }
     return out
   })
