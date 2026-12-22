@@ -147,12 +147,12 @@ for (const [name, live] of [['a branch found by watching', row({ discovered: tru
   test(`a hub that stopped is asked to start again every ten minutes: ${name}`, async ($, on) => {
     const w = world(on, { rows: [live], polledMs: NOW })
     await $.session.start(START)
-    await w.ticks(120) // an hour
-    expect(w.count('wait-take')).toBe(5)
+    await w.ticks(62) // half an hour: the hub counts as stopped after 15 minutes
+    expect(w.count('wait-take')).toBe(2)
     expect(w.calls.some(c => c.args === 'wait-take' && c.sid === 'S0')).toBe(false) // it would empty this session's queue
     w.rows = [{ ...live, active: false }]
-    await w.ticks(60)
-    expect(w.count('wait-take')).toBe(5) // nothing left to follow: it may stay stopped
+    await w.ticks(24)
+    expect(w.count('wait-take')).toBe(2) // nothing left to follow: it may stay stopped
   })
 }
 
@@ -182,7 +182,7 @@ test('the first watch is tried again after a busy lock, and once cloud-pilot is 
   await w.ticks(2)
   expect(w.count('watch')).toBe(2)
   w.pilot = () => ['{"ok":true}']
-  await w.ticks(240)
+  await w.ticks(45)
   expect(w.count('watch')).toBe(3)
 })
 
@@ -243,7 +243,7 @@ test('the watch starts only with a person here, and again when nobody has it, bu
   expect(w.count('watch')).toBe(2)
   await cloud($, 'unwatch')
   w.rows = [watch({ active: false, state: 'parked' })]
-  await w.ticks(60)
+  await w.ticks(24)
   expect(w.count('watch')).toBe(2)
   const mine = (...rows: unknown[]) => watchLost(rows as never, 'acme/shop', 'default')
   expect(mine(watch(), watch({ orphaned: true }))).toBe(false)

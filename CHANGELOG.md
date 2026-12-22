@@ -1,5 +1,20 @@
 # Changelog
 
+## kit-cloud-pilot 1.20.0, kit-cloud 2.18.3, kit-todos 1.8.2
+
+**kit-cloud-pilot**
+
+- **News from GitHub arrives on time again.** The hub reads your repositories side by side: a round that took minutes on a
+  busy computer now fits its 2-minute interval, and one repository that does not answer no longer delays the others.
+- **Old news says so.** `cloud-pilot status` and `/pilot doctor` tell you when the last look at GitHub is older than it
+  should be, and which repository it is.
+- **A shorter `status`.** What runs comes first, and finished rows that another session follows are left out.
+  `cloud-pilot status --all` shows everything.
+
+**kit-cloud, kit-todos** - Only their own tests changed.
+
+**Install guide** - The check of a fresh install in INSTALL.md works as written.
+
 ## kit-cloud 2.18.2, kit-cloud-pilot 1.19.1, kit-status 1.1.1, kit-todos 1.8.1, kit-agents 1.0.3, kit-notify 1.1.1
 
 **kit-cloud, kit-cloud-pilot**

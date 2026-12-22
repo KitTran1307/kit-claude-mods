@@ -65,7 +65,7 @@ const start = ($: any, w: World) => $.session.start({ cwd: w.cwd, surface: 'term
 const settle = async <T,>(w: World, work: Promise<T>): Promise<T> => {
   let isDone = false
   void work.finally(() => { isDone = true }).catch(() => undefined)
-  for (let i = 0; i < 200 && !isDone; i++) await w.clock.advance(50)
+  for (let i = 0; i < 40 && !isDone; i++) await w.clock.advance(250)
   return work
 }
 const todo = async ($: any, w: World, args = ''): Promise<string> => String((await settle(w, $.command.run({ command: 'todo', args } as never)) as any)?.text)

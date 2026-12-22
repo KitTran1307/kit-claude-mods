@@ -71,9 +71,9 @@ Already installed? `claude plugin update <plugin>` brings it to the newest versi
 
 Run these yourself (shell commands), and report what they printed:
 
-- `claude plugin list` shows each installed plugin as enabled; note the folder it lists for kit-cloud.
-- kit-cloud: it installs kit-cloud-pilot with it; `node "<kit-cloud-pilot folder>/bin/cloud-pilot.mjs" doctor` prints
-  one JSON line: `"ok": true`, or `problems` that say what is missing.
+- `claude plugin list` shows each installed plugin as enabled (kit-cloud brings kit-cloud-pilot with it, so both are listed).
+- kit-cloud: `claude -p "/cloud doctor"` prints one line per check, each starting with `PASS` or saying what is missing
+  (in Git Bash on Windows, put `MSYS_NO_PATHCONV=1 ` before the command).
 - kit-todos and kit-cloud: `claude -p "/todo"` and `claude -p "/cloud"` print the plugin's answer (in Git Bash on
   Windows, put `MSYS_NO_PATHCONV=1 ` before the command so `/todo` is not turned into a path).
 
