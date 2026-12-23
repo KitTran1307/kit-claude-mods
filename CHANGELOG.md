@@ -1,5 +1,15 @@
 # Changelog
 
+## kit-cloud-pilot 1.22.0
+
+- **What nobody handled can reach you your own way (off by default).** Set `CLOUD_PILOT_PERSON_CMD` to a mail or chat script:
+  it gets one JSON object for each urgent event that no session read and no stand-in took, and for what a stand-in leaves
+  for you to decide. What is settled meanwhile is left out, and a message your script failed to take is sent again.
+- **The stand-in also takes failed CI and conflicts** that the cloud session could not be told about, and sessions that
+  pushed nothing. It messages the cloud session first and fixes the work itself only when that does not help.
+- **A stand-in that stops without its closing line** counts as failed and is tried once more, and a reminder of a question
+  is tried a second time too.
+
 ## kit-cloud-pilot 1.21.0, kit-cloud 2.19.0
 
 **kit-cloud-pilot**
