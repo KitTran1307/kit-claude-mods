@@ -242,7 +242,7 @@ async function refresh($: EngineInterface, timer = false): Promise<void> {
       void hub($, ['wait-take'], { sid: NOBODY })
     }
     if (settings.wakeSession) {
-      // Last and not awaited: a prompt handed over during a turn resolves only once that turn has ended.
+      // Last and not awaited: a prompt handed over during a long tool call resolves only once that call has ended.
       void wake($, sid, Boolean(waiterText) && takeWorks === null, list, nowMs)
         .then(() => update($, noWaiter, waiterShown)).catch(() => undefined)
     }
@@ -341,7 +341,7 @@ async function ack($: EngineInterface, sid: string, nowMs: number): Promise<bool
 
 /**
  * Hands Claude in this session the events cloud-pilot queued for it (sessions it started: a question, a PR, a merge,
- * a CI failure, silence, nothing pushed) as a prompt from this plugin, run once the session is idle. Without it Claude
+ * a CI failure, silence, nothing pushed) as a prompt from this plugin, in the running turn or as its own. Without it Claude
  * hears of them only while a `cloud-pilot wait` runs, and that wait ends after each batch. The queue file is read
  * first, so an empty queue costs one small file read per refresh and no process. Events taken but not delivered are
  * kept and sent again on the next refresh. A /clear or /resume meanwhile leaves them, unacked, to their own session.
@@ -384,8 +384,8 @@ async function wake($: EngineInterface, sid: string, probe: boolean, list: Cloud
         return
       }
     }
-    const { text, rest } = wakeBatch(pending)
-    const sent = await Promise.resolve($.prompt.submit({ text })).catch((err: unknown) => ({ drop: String(err) })) as { drop?: string } | undefined
+    const { rest, ...prompt } = wakeBatch(pending)
+    const sent = await Promise.resolve($.prompt.submit(prompt)).catch((err: unknown) => ({ drop: String(err) })) as { drop?: string } | undefined
     if (await switched()) return
     if (sent && typeof sent.drop === 'string') {
       $.ui.log(`kit-cloud: cloud news not handed to Claude yet (${sent.drop}); trying again`, { to: 'debug' })

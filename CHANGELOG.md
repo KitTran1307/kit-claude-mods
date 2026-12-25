@@ -1,5 +1,20 @@
 # Changelog
 
+## kit-cloud 2.20.0, kit-cloud-pilot 1.22.1
+
+**kit-cloud**
+
+- **Cloud news reaches Claude while it is working.** A question, a merge or a failed CI used to wait until Claude had
+  finished its turn, hours in a long one. It now arrives at Claude's next step, usually within a minute, and Claude then
+  goes on with its work. With Claude Code older than 2.1.333 it still waits for the end of the turn.
+
+**kit-cloud-pilot**
+
+- **Untracking a session also drops its unread news.** `untrack` ended the tracking, but events that were still waiting
+  reached Claude later. A worker of a race that merged before it was stopped keeps its news.
+- **Your own command (`CLOUD_PILOT_PERSON_CMD`) hears of a session that pushed late and then stopped half-way**, also when
+  an earlier "pushed nothing" was already settled.
+
 ## kit-cloud-pilot 1.22.0
 
 - **What nobody handled can reach you your own way (off by default).** Set `CLOUD_PILOT_PERSON_CMD` to a mail or chat script:

@@ -375,6 +375,13 @@ test('a finished session with an open follow-up waits for local Claude; one stil
   expect(Object.keys(STRINGS.vi.group)).toEqual(Object.keys(STRINGS.en.group))
 })
 
+test('cloud news enters the running turn, and says to go on with the work it came upon', () => {
+  const { text, wait } = wakeBatch([{ kind: 'question', trackId: 't', repo: 'acme/shop', pr: 7 }])
+  expect(wait).toBe(false)
+  expect(text).toMatch(/in the middle of other work.*go on with that work/)
+  expect(text).toMatch(/This news alone starts no new cloud session/)
+})
+
 test('follow-ups in the wake message: two of one PR stay two, each with what to do', () => {
   const e = (slug: string, over = {}) => ({ kind: 'follow-up', trackId: 't', repo: 'acme/shop', pr: 7, slug, allowed: true, local: false, ...over })
   const { text } = wakeBatch([e('one-more'), e('needs-mac', { local: true }), e('too-many', { allowed: false }), { kind: 'stalled', trackId: 't', idle_min: 90, nudge: { sent: true }, stand_in: { state: 'done' } },
