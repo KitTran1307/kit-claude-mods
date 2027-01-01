@@ -499,7 +499,9 @@ async function liveMergesDropped($: EngineInterface, events: unknown[], list: Cl
 async function deployNow($: EngineInterface, r: CloudRow, nowMs: number): Promise<boolean> {
   let res: ReturnType<typeof deployResult>
   try {
-    const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd: r.repoRoot, timeoutMs: 60_000 })
+    // A worktree removed after its merge is no folder to start in, and the command would never run: it starts in the session's own.
+    const cwd = r.repoRoot && await $.fs.exists(r.repoRoot) ? r.repoRoot : undefined
+    const run = await $.process.run(deployArgv(settings.deployCheck, r), { cwd, timeoutMs: 60_000 })
     res = deployResult(run.exitCode, run.stdout)
     deployError = ''
   } catch (err) {

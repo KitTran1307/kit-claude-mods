@@ -52,7 +52,8 @@ function world(on: On, over: Partial<ReturnType<typeof base>> = {}) {
     return { value: JSON.stringify({ hub: { polledMs: w.polledMs ?? clock.now() }, rows: w.rows, waiting: [] }) }
   })
   on('process.run', (_, e) => {
-    const { argv, init } = e as unknown as { argv: string[]; init?: { env?: Record<string, string>; timeoutMs?: number } }
+    const { argv, init } = e as unknown as { argv: string[]; init?: { cwd?: string; env?: Record<string, string>; timeoutMs?: number } }
+    if (init?.cwd && init.cwd === w.gone) return { deny: 'spawn ENOENT' } as never
     const ok = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
     if (argv[0] === 'git') return ok(argv.includes('--show-toplevel') ? w.root : `git@github.com:acme/${w.root.split('/').pop()}.git`)
     if (argv.includes('--pr') && argv[0] !== 'node') return ok('live', 0)
@@ -69,7 +70,7 @@ function world(on: On, over: Partial<ReturnType<typeof base>> = {}) {
   })
 }
 const base = () => ({
-  env: {} as Record<string, string>, sid: 'S0', root: '/work/shop', surfaces: ['terminal'], rows: [] as unknown[], polledMs: undefined as number | undefined, queue: '[]', held: false, installed: true,
+  env: {} as Record<string, string>, sid: 'S0', root: '/work/shop', gone: '', surfaces: ['terminal'], rows: [] as unknown[], polledMs: undefined as number | undefined, queue: '[]', held: false, installed: true,
   drop: '', submit: async () => {}, pilot: (args: string[]): [string, number?] => [args[0] === 'take' ? '{"status":"empty"}' : '{"ok":true,"id":"f00dfeed00"}'],
   toasts: [] as string[], prompts: [] as string[], calls: [] as Array<{ args: string; sid: string; timeoutMs: number }>,
 })
@@ -141,6 +142,14 @@ test('merges already live are confirmed, so they never come back', { options: { 
   await w.ticks()
   expect(w.prompts.length).toBe(0)
   expect(w.count('take --ack')).toBe(1)
+})
+
+test('a merge whose worktree was removed is still asked about, and no longer waits for a deploy', { options: { deployCheck: '/opt/deployed' } }, async ($, on) => {
+  const w = world(on, { gone: '/work/shop-wt/login', rows: [row({ state: 'done', active: false, detail: 'merged #7', repoRoot: '/work/shop-wt/login', prUrl: 'https://github.com/acme/shop/pull/7' })] })
+  await $.session.start(START)
+  await w.ticks(2)
+  expect(await band($)).not.toContain('awaiting deploy')
+  expect(await cloud($)).toContain('deployed')
 })
 
 for (const [name, live] of [['a branch found by watching', row({ discovered: true })], ['the watch alone', watch()], ["another session's track", row({ ownerSessionId: 'S9' })]] as const) {

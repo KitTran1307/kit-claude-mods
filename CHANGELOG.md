@@ -1,5 +1,10 @@
 # Changelog
 
+## kit-cloud 2.20.1
+
+- **A merge no longer counts as "to deploy" after its worktree was removed.** The deploy check was started in that folder,
+  so it never ran and the band kept waiting. It now starts in the session's own folder.
+
 ## kit-cloud 2.20.0, kit-cloud-pilot 1.22.1
 
 **kit-cloud**
